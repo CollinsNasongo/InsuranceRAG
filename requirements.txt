@@ -1,0 +1,26 @@
+# OpenAI
+openai>=1.100.0
+
+# Vector Database
+chromadb>=1.0.15
+
+# PDF Parsing
+PyMuPDF>=1.26.0
+
+# Environment Variables
+python-dotenv>=1.1.0
+
+# Web API
+fastapi>=0.116.0
+uvicorn>=0.35.0
+
+# UI (optional)
+streamlit>=1.48.0
+
+# Utilities
+numpy>=2.3.0
+tqdm>=4.67.0
+
+# Text splitting
+langchain>=0.3.0
+langchain-text-splitters>=0.3.0
