@@ -8,9 +8,15 @@ from rag.prompt import build_prompt
 from rag.vectordb import VectorDB
 
 
-# Chroma's distance is typically cosine distance (0 = identical, higher = less similar).
-# Chunks beyond this threshold are treated as too irrelevant to include.
-MAX_RELEVANT_DISTANCE = 0.5
+# Chroma's distance is typically cosine distance (0 = identical, higher = less similar)
+# IF the collection was created with metadata={"hnsw:space": "cosine"}.
+# Otherwise Chroma defaults to squared L2 distance, which is NOT bounded to 0-1
+# and needs a much higher threshold. Use the debug output below to calibrate this.
+MAX_RELEVANT_DISTANCE = 0.65
+
+# Set to True to print raw distances for every retrieved chunk before filtering.
+# Use this to figure out what MAX_RELEVANT_DISTANCE should actually be.
+DEBUG_DISTANCES = True
 
 
 def main():
@@ -56,11 +62,29 @@ def main():
                 top_k=5
             )
 
+            if DEBUG_DISTANCES:
+                print("\n[debug] Raw retrieval results (before filtering):")
+                print("-" * 60)
+                for c in chunks:
+                    preview = c["text"][:70].replace("\n", " ")
+                    print(
+                        f"  distance={c['distance']:.4f} | "
+                        f"{c['document']} p{c['page']} ({c['chunk_type']}) | "
+                        f"{preview!r}"
+                    )
+                print("-" * 60)
+
             # Filter out chunks too dissimilar to be genuinely relevant
             relevant_chunks = [
                 chunk for chunk in chunks
                 if chunk["distance"] <= MAX_RELEVANT_DISTANCE
             ]
+
+            if DEBUG_DISTANCES:
+                print(
+                    f"[debug] {len(relevant_chunks)}/{len(chunks)} chunk(s) "
+                    f"passed the MAX_RELEVANT_DISTANCE={MAX_RELEVANT_DISTANCE} filter\n"
+                )
 
             if not relevant_chunks:
                 print("No relevant information found in the policy documents.")

@@ -36,7 +36,8 @@ class VectorDB:
         self.collection = self.client.get_or_create_collection(
             name=self.COLLECTION_NAME,
             metadata={
-                "description": "Insurance Policy Embeddings"
+                "description": "Insurance Policy Embeddings",
+                "hnsw:space": "cosine"
             }
         )
 
@@ -55,7 +56,8 @@ class VectorDB:
         self.collection = self.client.get_or_create_collection(
             name=self.COLLECTION_NAME,
             metadata={
-                "description": "Insurance Policy Embeddings"
+                "description": "Insurance Policy Embeddings",
+                "hnsw:space": "cosine"
             }
         )
 
