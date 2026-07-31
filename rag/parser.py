@@ -95,7 +95,6 @@ def extract_text(pdf_info):
 
     extracted_at = datetime.now(timezone.utc).isoformat()
     total_pages = document.page_count
-
     pages = []
 
     for page_number, page in enumerate(document, start=1):
@@ -173,6 +172,36 @@ def compute_file_hash(path, chunk_size=65536):
 
     return hasher.hexdigest()
 
+def _box_overlap_ratio(text_box, table_box):
+    """
+    Compute what fraction of block_bbox's area is covered by table_bbox.
+
+    Args:
+        text_box (tuple): (x0, y0, x1, y1) of a text block.
+        table_box (tuple): (x0, y0, x1, y1) of a detected table.
+
+    Returns:
+        float: Overlap ratio between 0.0 (no overlap) and 1.0 (fully inside).
+    """
+
+    txtx0, txty0, txtx1, txty1 = text_box
+    tblx0, tbly0, tblx1, tbly1 = table_box
+
+    ix0 = max(txtx0, tblx0)
+    iy0 = max(txty0, tbly0)
+    ix1 = min(txtx1, tblx1)
+    iy1 = min(txty1, tbly1)
+
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+
+    intersection_area = (ix1 - ix0) * (iy1 - iy0)
+    block_area = (txtx1 - txtx0) * (txty1 - txty0)
+
+    if block_area <= 0:
+        return 0.0
+
+    return intersection_area / block_area
 
 def _extract_prose_excluding_tables(page, table_bboxes, overlap_threshold=0.6):
     """
@@ -197,7 +226,7 @@ def _extract_prose_excluding_tables(page, table_bboxes, overlap_threshold=0.6):
     kept_lines = []
 
     for block in blocks:
-        block_bbox = block[:4]
+        block_box = block[:4]
         block_text = block[4].strip()
 
         if not block_text:
@@ -205,8 +234,8 @@ def _extract_prose_excluding_tables(page, table_bboxes, overlap_threshold=0.6):
 
         # Check overlap against every detected table on the page
         max_overlap = 0.0
-        for table_bbox in table_bboxes:
-            ratio = _bbox_overlap_ratio(block_bbox, table_bbox)
+        for table_box in table_bboxes:
+            ratio = _box_overlap_ratio(block_box, table_box)
             max_overlap = max(max_overlap, ratio)
 
         if max_overlap >= overlap_threshold:
@@ -261,35 +290,3 @@ def strip_repeated_boilerplate(pages, threshold=0.5):
         p["text"] = "\n".join(lines).strip()
 
     return pages
-
-
-def _bbox_overlap_ratio(block_bbox, table_bbox):
-    """
-    Compute what fraction of block_bbox's area is covered by table_bbox.
-
-    Args:
-        block_bbox (tuple): (x0, y0, x1, y1) of a text block.
-        table_bbox (tuple): (x0, y0, x1, y1) of a detected table.
-
-    Returns:
-        float: Overlap ratio between 0.0 (no overlap) and 1.0 (fully inside).
-    """
-
-    bx0, by0, bx1, by1 = block_bbox
-    tx0, ty0, tx1, ty1 = table_bbox
-
-    ix0 = max(bx0, tx0)
-    iy0 = max(by0, ty0)
-    ix1 = min(bx1, tx1)
-    iy1 = min(by1, ty1)
-
-    if ix1 <= ix0 or iy1 <= iy0:
-        return 0.0
-
-    intersection_area = (ix1 - ix0) * (iy1 - iy0)
-    block_area = (bx1 - bx0) * (by1 - by0)
-
-    if block_area <= 0:
-        return 0.0
-
-    return intersection_area / block_area
