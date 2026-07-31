@@ -24,3 +24,4 @@ tqdm>=4.67.0
 # Text splitting
 langchain>=0.3.0
 langchain-text-splitters>=0.3.0
+langchain-experimental>=0.3.0

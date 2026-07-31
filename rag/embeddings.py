@@ -15,9 +15,37 @@ client = OpenAI(api_key=OPENAI_API_KEY)
 
 # OpenAI's embeddings endpoint caps requests at 2048 inputs per call.
 MAX_BATCH_SIZE = 2048
-
 MAX_RETRIES = 5
 INITIAL_BACKOFF_SECONDS = 1.0
+
+
+def _validate_and_clean(texts: list[str]) -> list[str]:
+    """
+    Validate that every text is non-empty and strip whitespace.
+
+    Raises rather than silently dropping empty entries, since callers
+    rely on a strict 1:1 index correspondence between input texts and
+    returned embeddings to re-associate vectors with chunk metadata.
+
+    Args:
+        texts (list[str]): Texts to validate.
+
+    Returns:
+        list[str]: Stripped texts, same length and order as `texts`.
+    """
+
+    cleaned = []
+
+    for i, text in enumerate(texts):
+        if not text or not text.strip():
+            raise ValueError(
+                f"Text at index {i} is empty. Filter empty chunks before "
+                f"calling this function, since dropping them here would "
+                f"break index alignment with chunk metadata."
+            )
+        cleaned.append(text.strip())
+
+    return cleaned
 
 
 def _embed_batch(texts: list[str]) -> list[list[float]]:
@@ -60,25 +88,8 @@ def _embed_batch(texts: list[str]) -> list[list[float]]:
             time.sleep(backoff)
             backoff *= 2
 
-        except APIError as e:
+        except APIError:
             raise
-
-
-def get_embedding(text: str) -> list[float]:
-    """
-    Generate an embedding for a single piece of text.
-
-    Args:
-        text (str): Text to embed.
-
-    Returns:
-        list[float]: Embedding vector.
-    """
-
-    if not text or not text.strip():
-        raise ValueError("Text cannot be empty.")
-
-    return _embed_batch([text.strip()])[0]
 
 
 def get_embeddings(texts: list[str]) -> list[list[float]]:
@@ -102,15 +113,7 @@ def get_embeddings(texts: list[str]) -> list[list[float]]:
     if not texts:
         return []
 
-    cleaned = []
-    for i, text in enumerate(texts):
-        if not text or not text.strip():
-            raise ValueError(
-                f"Text at index {i} is empty. Filter empty chunks before "
-                f"calling get_embeddings(), since dropping them here would "
-                f"break index alignment with chunk metadata."
-            )
-        cleaned.append(text.strip())
+    cleaned = _validate_and_clean(texts)
 
     embeddings = []
 
@@ -119,3 +122,20 @@ def get_embeddings(texts: list[str]) -> list[list[float]]:
         embeddings.extend(_embed_batch(batch))
 
     return embeddings
+
+
+def get_embedding(text: str) -> list[float]:
+    """
+    Generate an embedding for a single piece of text.
+
+    Delegates to get_embeddings() so single and batch requests share
+    identical validation, batching, and retry behavior.
+
+    Args:
+        text (str): Text to embed.
+
+    Returns:
+        list[float]: Embedding vector.
+    """
+
+    return get_embeddings([text])[0]

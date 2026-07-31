@@ -7,48 +7,117 @@ Input:
 Output:
     list[dict] where each dictionary represents one chunk ready for
     embedding and indexing.
+
+Chunking method:
+    Prose text can be chunked using either:
+      - "recursive": RecursiveCharacterTextSplitter (character-count based,
+        fast, no extra API calls).
+      - "semantic":  LangChain's SemanticChunker (splits at points where
+        embedding similarity between adjacent sentences drops, requires
+        an embedding call per page during chunking).
+
+    Table chunking is unaffected by this choice -- tables are always
+    split row-by-row via split_large_table, since semantic/character
+    splitting on markdown table syntax would break table structure.
+
+    Requires: langchain-experimental (see requirements.txt)
 """
 
 import hashlib
 import re
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_experimental.text_splitter import SemanticChunker
+
+from rag.embeddings import get_embedding, get_embeddings
 
 
 # ---------------------------------------------------------------------
-# Splitter
+# Chunking method constants
+# ---------------------------------------------------------------------
+
+
+METHOD_RECURSIVE = "recursive"
+METHOD_SEMANTIC = "semantic"
+
+VALID_METHODS = {METHOD_RECURSIVE, METHOD_SEMANTIC}
+
+
+# ---------------------------------------------------------------------
+# Embeddings adapter (for semantic chunking)
+# ---------------------------------------------------------------------
+
+
+class _EmbeddingsAdapter:
+    """
+    Adapts rag.embeddings functions to the interface LangChain's
+    SemanticChunker expects (embed_documents / embed_query), so we
+    reuse the existing OpenAI wrapper -- including its batching and
+    retry logic -- instead of adding a separate embeddings dependency.
+    """
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return get_embeddings(texts)
+
+    def embed_query(self, text: str) -> list[float]:
+        return get_embedding(text)
+
+
+# ---------------------------------------------------------------------
+# Splitter factory
 # ---------------------------------------------------------------------
 
 
 def build_splitter(
+    method=METHOD_RECURSIVE,
     chunk_size=1200,
     chunk_overlap=150,
+    breakpoint_threshold_type="percentile",
 ):
     """
-    Build a RecursiveCharacterTextSplitter.
+    Build a text splitter for prose chunking.
 
     Note: chunk_size / chunk_overlap are measured in characters, not
     tokens (~400 chars is roughly 100-150 tokens depending on content
-    density). Adjust with your embedding model's token limits in mind.
+    density). These only apply to the "recursive" method -- semantic
+    chunking has no fixed size and instead splits at embedding
+    similarity breakpoints.
 
     Args:
-        chunk_size (int): Maximum chunk size, in characters.
-        chunk_overlap (int): Overlap between adjacent chunks, in characters.
+        method (str): "recursive" or "semantic".
+        chunk_size (int): Max chunk size in characters (recursive only).
+        chunk_overlap (int): Overlap in characters (recursive only).
+        breakpoint_threshold_type (str): Passed to SemanticChunker
+            (semantic only). One of "percentile", "standard_deviation",
+            "interquartile", "gradient". See langchain_experimental docs.
 
     Returns:
-        RecursiveCharacterTextSplitter
+        An object exposing .split_text(text) -> list[str], regardless
+        of method, so callers don't need to know which was built.
     """
 
-    return RecursiveCharacterTextSplitter(
-        chunk_size=chunk_size,
-        chunk_overlap=chunk_overlap,
-        separators=[
-            "\n\n",
-            "\n",
-            ". ",
-            " ",
-            ""
-        ]
+    if method not in VALID_METHODS:
+        raise ValueError(
+            f"Unknown chunking method '{method}'. "
+            f"Expected one of {sorted(VALID_METHODS)}."
+        )
+
+    if method == METHOD_RECURSIVE:
+        return RecursiveCharacterTextSplitter(
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            separators=[
+                "\n\n",
+                "\n",
+                ". ",
+                " ",
+                ""
+            ]
+        )
+
+    return SemanticChunker(
+        embeddings=_EmbeddingsAdapter(),
+        breakpoint_threshold_type=breakpoint_threshold_type,
     )
 
 
@@ -187,6 +256,10 @@ def split_large_table(table_md, max_chars):
     repeating the header and separator row in each piece so every
     chunk remains a valid, independently readable markdown table.
 
+    Note: table splitting is always row-based regardless of the prose
+    chunking method (recursive vs semantic) -- semantic/character
+    splitting on markdown table syntax would break table structure.
+
     Args:
         table_md (str): A full markdown table (header, separator, rows).
         max_chars (int): Maximum characters per chunk.
@@ -215,7 +288,7 @@ def split_large_table(table_md, max_chars):
 
     for row in rows:
 
-        row_len = len(row) + 1 
+        row_len = len(row) + 1
 
         if current_rows and (current_len + row_len > max_chars):
             chunks.append("\n".join([header, separator, *current_rows]))
@@ -238,11 +311,13 @@ def split_large_table(table_md, max_chars):
 
 def chunk_text(page, splitter, section):
     """
-    Chunk page prose.
+    Chunk page prose using whichever splitter was built by
+    build_splitter() (recursive or semantic).
 
     Args:
         page (dict)
-        splitter (RecursiveCharacterTextSplitter)
+        splitter: Object with .split_text(text) -> list[str], as
+                  returned by build_splitter().
         section (str | None): Section heading shared with chunk_tables
                                for this same page.
 
@@ -260,6 +335,11 @@ def chunk_text(page, splitter, section):
     chunks = []
 
     for idx, piece in enumerate(pieces, start=1):
+
+        piece = piece.strip()
+
+        if not piece:
+            continue
 
         chunks.append({
             "chunk_id": make_chunk_id(
@@ -289,6 +369,8 @@ def chunk_tables(page, section, max_chars=1200):
     """
     Convert markdown tables into standalone chunks, splitting any
     table that exceeds max_chars into multiple row-aligned pieces.
+
+    Always row-based -- unaffected by prose chunking method.
 
     Args:
         page (dict)
@@ -340,26 +422,38 @@ def chunk_tables(page, section, max_chars=1200):
     return chunks
 
 
+# ---------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------
+
+
 def chunk_document(
     pages,
+    method=METHOD_RECURSIVE,
     chunk_size=1200,
     chunk_overlap=150,
+    breakpoint_threshold_type="percentile",
 ):
     """
     Chunk one extracted document.
 
     Args:
         pages (list[dict]): Output from extractor.extract_text()
-        chunk_size (int)
-        chunk_overlap (int)
+        method (str): "recursive" or "semantic" -- controls prose
+                      chunking only; table chunking is always row-based.
+        chunk_size (int): Recursive method only.
+        chunk_overlap (int): Recursive method only.
+        breakpoint_threshold_type (str): Semantic method only.
 
     Returns:
         list[dict]
     """
 
     splitter = build_splitter(
+        method=method,
         chunk_size=chunk_size,
-        chunk_overlap=chunk_overlap
+        chunk_overlap=chunk_overlap,
+        breakpoint_threshold_type=breakpoint_threshold_type,
     )
 
     chunks = []
@@ -376,14 +470,20 @@ def chunk_document(
 
 def chunk_documents(
     documents,
+    method=METHOD_RECURSIVE,
     chunk_size=1200,
     chunk_overlap=150,
+    breakpoint_threshold_type="percentile",
 ):
     """
     Chunk multiple extracted documents.
 
     Args:
         documents (list[list[dict]])
+        method (str): "recursive" or "semantic".
+        chunk_size (int): Recursive method only.
+        chunk_overlap (int): Recursive method only.
+        breakpoint_threshold_type (str): Semantic method only.
 
     Returns:
         list[dict]
@@ -396,8 +496,10 @@ def chunk_documents(
         all_chunks.extend(
             chunk_document(
                 pages,
+                method=method,
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
+                breakpoint_threshold_type=breakpoint_threshold_type,
             )
         )
 

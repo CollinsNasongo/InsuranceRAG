@@ -4,16 +4,12 @@ Vector database module.
 Handles all interactions with the ChromaDB vector store.
 """
 
-from typing import Any
-
 import chromadb
 from chromadb.config import Settings
 
 from rag.config import CHROMA_DIR
 
 
-# Chroma metadata values must be str, int, float, or bool -- None is
-# not accepted, so missing/optional fields need a placeholder.
 EMPTY_SECTION_PLACEHOLDER = ""
 
 
@@ -24,6 +20,11 @@ class VectorDB:
 
     COLLECTION_NAME = "insurance_policies"
 
+    COLLECTION_METADATA = {
+        "description": "Insurance Policy Embeddings",
+        "hnsw:space": "cosine",
+    }
+
     def __init__(self):
 
         self.client = chromadb.PersistentClient(
@@ -33,12 +34,17 @@ class VectorDB:
             )
         )
 
-        self.collection = self.client.get_or_create_collection(
+        self.collection = self._get_or_create_collection()
+
+    def _get_or_create_collection(self):
+        """
+        Fetch or create the collection using the shared metadata
+        config (distance metric, description).
+        """
+
+        return self.client.get_or_create_collection(
             name=self.COLLECTION_NAME,
-            metadata={
-                "description": "Insurance Policy Embeddings",
-                "hnsw:space": "cosine"
-            }
+            metadata=self.COLLECTION_METADATA,
         )
 
     def reset(self):
@@ -53,13 +59,7 @@ class VectorDB:
             print(f"Note: could not delete existing collection "
                   f"'{self.COLLECTION_NAME}' (it may not exist yet): {e}")
 
-        self.collection = self.client.get_or_create_collection(
-            name=self.COLLECTION_NAME,
-            metadata={
-                "description": "Insurance Policy Embeddings",
-                "hnsw:space": "cosine"
-            }
-        )
+        self.collection = self._get_or_create_collection()
 
     def count(self) -> int:
         """
@@ -93,6 +93,47 @@ class VectorDB:
             "section": chunk.get("section") or EMPTY_SECTION_PLACEHOLDER,
             "extracted_at": chunk["extracted_at"],
         }
+
+    def _normalize_result(
+        self,
+        doc_id: str,
+        text: str,
+        metadata: dict,
+        distance: float | None = None
+    ) -> dict:
+        """
+        Build a normalized result dict from a single Chroma record,
+        shared by search() and peek() so both stay in sync when
+        metadata fields change.
+
+        Args:
+            doc_id (str): Chroma record ID.
+            text (str): Stored document text.
+            metadata (dict): Raw metadata dict from Chroma.
+            distance (float | None): Similarity distance, if applicable
+                                      (search() only; omitted for peek()).
+
+        Returns:
+            dict
+        """
+
+        result = {
+            "id": doc_id,
+            "text": text,
+            "provider": metadata["provider"],
+            "policy_type": metadata["policy_type"],
+            "document": metadata["document"],
+            "document_hash": metadata.get("document_hash"),
+            "page": metadata["page"],
+            "total_pages": metadata.get("total_pages"),
+            "chunk_type": metadata.get("chunk_type"),
+            "section": metadata.get("section") or None,
+        }
+
+        if distance is not None:
+            result["distance"] = distance
+
+        return result
 
     def add_chunks(
         self,
@@ -167,30 +208,15 @@ class VectorDB:
 
         response = self.collection.query(**query_kwargs)
 
-        results = []
-
         ids = response["ids"][0]
         docs = response["documents"][0]
         metadata = response["metadatas"][0]
         distances = response["distances"][0]
 
-        for i in range(len(ids)):
-
-            results.append({
-                "id": ids[i],
-                "text": docs[i],
-                "provider": metadata[i]["provider"],
-                "policy_type": metadata[i]["policy_type"],
-                "document": metadata[i]["document"],
-                "document_hash": metadata[i].get("document_hash"),
-                "page": metadata[i]["page"],
-                "total_pages": metadata[i].get("total_pages"),
-                "chunk_type": metadata[i].get("chunk_type"),
-                "section": metadata[i].get("section") or None,
-                "distance": distances[i]
-            })
-
-        return results
+        return [
+            self._normalize_result(ids[i], docs[i], metadata[i], distances[i])
+            for i in range(len(ids))
+        ]
 
     def peek(self, limit: int = 5) -> list[dict]:
         """
@@ -200,27 +226,14 @@ class VectorDB:
 
         response = self.collection.peek(limit=limit)
 
-        results = []
-
         ids = response["ids"]
         docs = response["documents"]
         metadata = response["metadatas"]
 
-        for i in range(len(ids)):
-
-            results.append({
-                "id": ids[i],
-                "text": docs[i],
-                "provider": metadata[i]["provider"],
-                "policy_type": metadata[i]["policy_type"],
-                "document": metadata[i]["document"],
-                "document_hash": metadata[i].get("document_hash"),
-                "page": metadata[i]["page"],
-                "chunk_type": metadata[i].get("chunk_type"),
-                "section": metadata[i].get("section") or None,
-            })
-
-        return results
+        return [
+            self._normalize_result(ids[i], docs[i], metadata[i])
+            for i in range(len(ids))
+        ]
 
     def delete(self, ids: list[str]):
         """
