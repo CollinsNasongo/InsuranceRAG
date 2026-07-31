@@ -25,7 +25,7 @@ def discover_pdfs(root_folder):
 
     Expected structure:
 
-    docs/
+    docs (root)/
         insurance_policies/
             provider/
                 policy_type/
@@ -88,7 +88,7 @@ def extract_text(pdf_info):
         return []
 
     try:
-        file_hash = hashlib.md5(Path(path).read_bytes()).hexdigest()
+        file_hash = compute_file_hash(path)
     except Exception as e:
         print(f"Failed to hash {path}: {e}")
         file_hash = None
@@ -146,6 +146,32 @@ def extract_text(pdf_info):
     pages = strip_repeated_boilerplate(pages)
 
     return pages
+
+def compute_file_hash(path, chunk_size=65536):
+    """
+    Compute the MD5 hash of a file by streaming it in fixed-size chunks,
+    avoiding loading the entire file into memory at once.
+
+    Args:
+        path (str | Path): Path to the file to hash.
+        chunk_size (int): Bytes read per iteration.
+
+    Returns:
+        str | None: Hex digest of the file's MD5 hash, or None if the
+                    file could not be read.
+    """
+
+    hasher = hashlib.md5()
+
+    try:
+        with open(path, "rb") as f:
+            while chunk := f.read(chunk_size):
+                hasher.update(chunk)
+    except OSError as e:
+        print(f"Failed to hash {path}: {e}")
+        return None
+
+    return hasher.hexdigest()
 
 
 def _extract_prose_excluding_tables(page, table_bboxes, overlap_threshold=0.6):
