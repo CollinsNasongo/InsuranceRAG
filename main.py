@@ -12,7 +12,7 @@ from rag.vectordb import VectorDB
 # IF the collection was created with metadata={"hnsw:space": "cosine"}.
 # Otherwise Chroma defaults to squared L2 distance, which is NOT bounded to 0-1
 # and needs a much higher threshold. Use the debug output below to calibrate this.
-MAX_RELEVANT_DISTANCE = 0.65
+MAX_RELEVANT_DISTANCE = 0.75
 
 # Set to True to print raw distances for every retrieved chunk before filtering.
 # Use this to figure out what MAX_RELEVANT_DISTANCE should actually be.
