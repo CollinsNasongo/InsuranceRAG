@@ -6,7 +6,7 @@ generates embeddings, and stores everything in the vector database.
 
 from rag.config import DOCS_DIR
 from rag.parser import discover_pdfs, extract_text
-from rag.chunker import chunk_document, METHOD_RECURSIVE
+from rag.chunker import chunk_document, METHOD_RECURSIVE, METHOD_SEMANTIC
 from rag.embeddings import get_embeddings
 from rag.vectordb import VectorDB
 
@@ -35,7 +35,7 @@ def _existing_hash_for(db: VectorDB, document: str) -> str | None:
     return existing[0].get("document_hash") or None
 
 
-def ingest(reset_db: bool = False, method: str = METHOD_RECURSIVE, skip_unchanged: bool = True):
+def ingest(reset_db: bool = False, method: str = METHOD_SEMANTIC, skip_unchanged: bool = True):
     """
     Build or update the vector database.
 
@@ -149,7 +149,3 @@ def ingest(reset_db: bool = False, method: str = METHOD_RECURSIVE, skip_unchange
     print(f"Documents failed     : {failed}")
     print(f"Chunks added this run: {total_chunks}")
     print(f"Total chunks in DB   : {db.count()}")
-
-
-if __name__ == "__main__":
-    ingest(reset_db=False)

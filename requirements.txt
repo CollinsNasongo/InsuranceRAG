@@ -6,6 +6,8 @@ chromadb>=1.0.15
 
 # PDF Parsing
 PyMuPDF>=1.26.0
+pymupdf-layout>=1.28.0
+pymupdf4llm
 
 # Environment Variables
 python-dotenv>=1.1.0
