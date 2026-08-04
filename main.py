@@ -1,6 +1,5 @@
 """Main entry point for the Insurance RAG application."""
 
-from rag.ingest import ingest
 from rag.query import ask, MAX_RELEVANT_DISTANCE
 from rag.vectordb import VectorDB
 
@@ -90,5 +89,4 @@ def main():
 
 
 if __name__ == "__main__":
-    ingest(reset_db=True)
     main()

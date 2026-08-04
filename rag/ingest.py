@@ -93,3 +93,7 @@ def ingest(reset_db: bool = False, method: str = METHOD_SEMANTIC, skip_unchanged
     print(f"Documents failed     : {failed}")
     print(f"Chunks added this run: {total_chunks}")
     print(f"Total chunks in DB   : {db.count()}")
+
+
+if __name__ == "__main__":
+    ingest(reset_db=True)
