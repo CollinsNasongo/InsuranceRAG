@@ -1,96 +1,26 @@
+"""PDF discovery and extraction for insurance policy documents.
+
+Expected structure: docs/insurance_policies/provider/policy_type/*.pdf
 """
-PDF discovery and extraction module for insurance policy documents.
 
-Expected folder structure:
-
-    docs/
-        insurance_policies/
-            provider/
-                policy_type/
-                    *.pdf
-
-Extraction uses pymupdf4llm with PyMuPDF Layout (enabled by default),
-which provides layout-aware reading order -- correctly resolving
-multi-column pages that plain page.get_text() would scramble -- and
-automatic header/footer stripping via header=False, footer=False.
-
-Tables, links, lists, and headings are included in the output markdown
-automatically; there's no separate on/off flag for any of them. This
-module does not attempt to separate tables from prose -- each page's
-full blended markdown (prose + inline tables) is stored as a single
-`text` field. All content, including tables, flows through
-chunk_text's prose splitter (chunker.py's chunk_tables() defaults
-tables_markdown to an empty list via page.get(...), so omitting the
-key from each page record here is safe).
-
-Dependencies (see requirements.txt): PyMuPDF, pymupdf4llm
-"""
+import hashlib
+from datetime import datetime, timezone
+from pathlib import Path
 
 import fitz
-import hashlib
 import pymupdf4llm
-from pathlib import Path
-from datetime import datetime, timezone
-
-
-def discover_pdfs(root_folder):
-    """
-    Recursively discover PDFs under docs and extract metadata.
-
-    Expected structure:
-
-    docs (root)/
-        insurance_policies/
-            provider/
-                policy_type/
-                    *.pdf
-
-    Args:
-        root_folder (str): Root folder to search.
-
-    Returns:
-        list[dict]: One record per discovered PDF.
-    """
-
-    pdfs = []
-    root = Path(root_folder)
-
-    all_pdfs = [p for p in root.rglob("*") if p.suffix.lower() == ".pdf"]
-
-    for pdf in all_pdfs:
-
-        relative = pdf.relative_to(root)
-        parts = relative.parts
-
-        if len(parts) != 4:
-            print(f"Skipping (expected depth 4, got {len(parts)}): {relative}")
-            continue
-
-        pdfs.append({
-            "path": str(pdf),
-            "category": parts[0],
-            "provider": parts[1],
-            "policy_type": parts[2],
-            "document": pdf.name
-        })
-
-    return pdfs
 
 
 def compute_file_hash(path, chunk_size=65536):
-    """
-    Compute the MD5 hash of a file by streaming it in fixed-size chunks,
-    avoiding loading the entire file into memory at once.
+    """Stream-hash a file with MD5.
 
     Args:
-        path (str | Path): Path to the file to hash.
-        chunk_size (int): Bytes read per iteration.
+        path: Path to the file to hash.
+        chunk_size: Bytes read per iteration.
 
     Returns:
-        str | None: Hex digest of the file's MD5 hash, or None if the
-                    file could not be read.
+        Hex digest string, or None if the file could not be read.
     """
-
     hasher = hashlib.md5()
 
     try:
@@ -104,24 +34,47 @@ def compute_file_hash(path, chunk_size=65536):
     return hasher.hexdigest()
 
 
-def extract_text(pdf_info):
-    """
-    Extract text from a PDF, preserving document metadata.
-
-    Uses pymupdf4llm with layout mode (default) for correct
-    multi-column reading order and automatic header/footer removal.
-    Each page's full markdown -- prose and tables together, in
-    original reading order -- is stored as-is in `text`. No attempt
-    is made to separate tables into their own field.
+def discover_pdfs(root_folder):
+    """Recursively find PDFs and extract metadata from their path.
 
     Args:
-        pdf_info (dict): Dictionary returned by discover_pdfs()
+        root_folder: Root folder to search.
 
     Returns:
-        list[dict]: One record per non-empty page, containing the
-                    page's markdown text and metadata.
+        List of dicts, one per discovered PDF.
     """
+    pdfs = []
+    root = Path(root_folder)
+    all_pdfs = [p for p in root.rglob("*") if p.suffix.lower() == ".pdf"]
 
+    for pdf in all_pdfs:
+        relative = pdf.relative_to(root)
+        parts = relative.parts
+
+        if len(parts) != 4:
+            print(f"Skipping (expected depth 4, got {len(parts)}): {relative}")
+            continue
+
+        pdfs.append({
+            "path": str(pdf),
+            "category": parts[0],
+            "provider": parts[1],
+            "policy_type": parts[2],
+            "document": pdf.name,
+        })
+
+    return pdfs
+
+
+def extract_text(pdf_info):
+    """Extract per-page markdown text using pymupdf4llm layout mode.
+
+    Args:
+        pdf_info: Dict returned by discover_pdfs().
+
+    Returns:
+        List of dicts, one per non-empty page.
+    """
     path = pdf_info["path"]
 
     try:
@@ -149,7 +102,6 @@ def extract_text(pdf_info):
     pages = []
 
     for chunk in page_chunks:
-
         page_number = chunk.get("metadata", {}).get("page_number")
         text = (chunk.get("text") or "").strip()
 

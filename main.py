@@ -1,29 +1,43 @@
-"""
-Main entry point for the Insurance RAG application.
-"""
+"""Main entry point for the Insurance RAG application."""
 
-from rag.embeddings import get_embedding
-from rag.llm import generate_answer
-from rag.prompt import build_prompt
+from rag.ingest import ingest
+from rag.query import ask, MAX_RELEVANT_DISTANCE
 from rag.vectordb import VectorDB
 
-
-# Chroma's distance is typically cosine distance (0 = identical, higher = less similar)
-# IF the collection was created with metadata={"hnsw:space": "cosine"}.
-# Otherwise Chroma defaults to squared L2 distance, which is NOT bounded to 0-1
-# and needs a much higher threshold. Use the debug output below to calibrate this.
-MAX_RELEVANT_DISTANCE = 0.75
-
-# Set to True to print raw distances for every retrieved chunk before filtering.
-# Use this to figure out what MAX_RELEVANT_DISTANCE should actually be.
 DEBUG_DISTANCES = True
 
 
-def main():
-    """
-    Interactive command-line interface for querying insurance policies.
-    """
+def _print_debug(chunks: list[dict], relevant_count: int):
+    """Print raw retrieval distances before/after filtering."""
+    print("\n[debug] Raw retrieval results (before filtering):")
+    print("-" * 60)
+    for c in chunks:
+        preview = c["text"][:70].replace("\n", " ")
+        print(
+            f"  distance={c['distance']:.4f} | "
+            f"{c['document']} p{c['page']} ({c['chunk_type']}) | "
+            f"{preview!r}"
+        )
+    print("-" * 60)
+    print(f"[debug] {relevant_count}/{len(chunks)} chunk(s) "
+          f"passed the MAX_RELEVANT_DISTANCE={MAX_RELEVANT_DISTANCE} filter\n")
 
+
+def _print_sources(chunks: list[dict]):
+    """Print deduplicated document/page sources with distance."""
+    print("\nSources")
+    print("-" * 60)
+    seen = set()
+    for chunk in chunks:
+        source = (chunk["document"], chunk["page"])
+        if source in seen:
+            continue
+        seen.add(source)
+        print(f"- {chunk['document']} (Page {chunk['page']}, distance {chunk['distance']:.3f})")
+
+
+def main():
+    """Interactive command-line interface for querying insurance policies."""
     db = VectorDB()
 
     if db.count() == 0:
@@ -53,69 +67,20 @@ def main():
             continue
 
         try:
-            # Generate query embedding
-            query_embedding = get_embedding(question)
-
-            # Retrieve relevant chunks
-            chunks = db.search(
-                embedding=query_embedding,
-                top_k=5
-            )
+            result = ask(db, question)
 
             if DEBUG_DISTANCES:
-                print("\n[debug] Raw retrieval results (before filtering):")
-                print("-" * 60)
-                for c in chunks:
-                    preview = c["text"][:70].replace("\n", " ")
-                    print(
-                        f"  distance={c['distance']:.4f} | "
-                        f"{c['document']} p{c['page']} ({c['chunk_type']}) | "
-                        f"{preview!r}"
-                    )
-                print("-" * 60)
+                _print_debug(result["chunks"], len(result["relevant_chunks"]))
 
-            # Filter out chunks too dissimilar to be genuinely relevant
-            relevant_chunks = [
-                chunk for chunk in chunks
-                if chunk["distance"] <= MAX_RELEVANT_DISTANCE
-            ]
-
-            if DEBUG_DISTANCES:
-                print(
-                    f"[debug] {len(relevant_chunks)}/{len(chunks)} chunk(s) "
-                    f"passed the MAX_RELEVANT_DISTANCE={MAX_RELEVANT_DISTANCE} filter\n"
-                )
-
-            if not relevant_chunks:
+            if result["answer"] is None:
                 print("No relevant information found in the policy documents.")
                 continue
 
-            # Build prompt
-            prompt = build_prompt(
-                question=question,
-                chunks=relevant_chunks
-            )
-
-            # Generate answer
-            answer = generate_answer(prompt)
-
             print("\nAnswer")
             print("-" * 60)
-            print(answer)
+            print(result["answer"])
 
-            print("\nSources")
-            print("-" * 60)
-            seen = set()
-            for chunk in relevant_chunks:
-                source = (chunk["document"], chunk["page"])
-                if source in seen:
-                    continue
-                seen.add(source)
-                print(
-                    f"- {chunk['document']} "
-                    f"(Page {chunk['page']}, "
-                    f"distance {chunk['distance']:.3f})"
-                )
+            _print_sources(result["relevant_chunks"])
 
         except KeyboardInterrupt:
             print("\nSession terminated.")
@@ -125,4 +90,5 @@ def main():
 
 
 if __name__ == "__main__":
+    ingest(reset_db=True)
     main()

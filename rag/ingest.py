@@ -1,8 +1,4 @@
-"""
-Document ingestion pipeline.
-Discovers insurance policy PDFs, extracts text, chunks the content,
-generates embeddings, and stores everything in the vector database.
-"""
+"""Document ingestion pipeline."""
 
 from rag.config import DOCS_DIR
 from rag.parser import discover_pdfs, extract_text
@@ -12,22 +8,7 @@ from rag.vectordb import VectorDB
 
 
 def _existing_hash_for(db: VectorDB, document: str) -> str | None:
-    """
-    Look up the document_hash currently stored for a given document
-    filename, if any chunks from it already exist in the DB.
-
-    Used to skip re-processing a PDF that hasn't changed since the
-    last ingestion run.
-
-    Args:
-        db (VectorDB): Active vector database instance.
-        document (str): Document filename (chunk["document"] value).
-
-    Returns:
-        str | None: The stored hash, or None if the document isn't
-                     present yet.
-    """
-
+    """Return the stored document_hash for a document, if it exists in the DB."""
     existing = db.search_by_document(document, limit=1)
     if not existing:
         return None
@@ -36,27 +17,13 @@ def _existing_hash_for(db: VectorDB, document: str) -> str | None:
 
 
 def ingest(reset_db: bool = False, method: str = METHOD_SEMANTIC, skip_unchanged: bool = True):
-    """
-    Build or update the vector database.
-
-    Args:
-        reset_db (bool):
-            If True, clears the existing collection before ingesting.
-        method (str):
-            Prose chunking strategy passed to chunk_document -- either
-            "recursive" or "semantic". Table chunking is unaffected.
-        skip_unchanged (bool):
-            If True, skips re-processing a document whose file hash
-            already matches what's stored in the DB. Ignored when
-            reset_db=True, since a reset empties the DB first.
-    """
-
+    """Discover, extract, chunk, embed, and store PDFs in the vector database."""
     db = VectorDB()
 
     if reset_db:
         print("Resetting vector database...")
         db.reset()
-        skip_unchanged = False  # nothing to compare against post-reset
+        skip_unchanged = False
 
     pdfs = discover_pdfs(DOCS_DIR)
 
@@ -77,9 +44,6 @@ def ingest(reset_db: bool = False, method: str = METHOD_SEMANTIC, skip_unchanged
         stage = "extract"
 
         try:
-            # ---------------------------------------
-            # Extract text
-            # ---------------------------------------
             pages = extract_text(pdf)
 
             if not pages:
@@ -87,9 +51,6 @@ def ingest(reset_db: bool = False, method: str = METHOD_SEMANTIC, skip_unchanged
                 failed += 1
                 continue
 
-            # ---------------------------------------
-            # Skip unchanged documents
-            # ---------------------------------------
             if skip_unchanged:
                 current_hash = pages[0].get("document_hash")
                 stored_hash = _existing_hash_for(db, pdf["document"])
@@ -99,9 +60,6 @@ def ingest(reset_db: bool = False, method: str = METHOD_SEMANTIC, skip_unchanged
                     skipped += 1
                     continue
 
-            # ---------------------------------------
-            # Chunk document
-            # ---------------------------------------
             stage = "chunk"
             chunks = chunk_document(pages, method=method)
 
@@ -110,32 +68,18 @@ def ingest(reset_db: bool = False, method: str = METHOD_SEMANTIC, skip_unchanged
                 failed += 1
                 continue
 
-            # ---------------------------------------
-            # Generate embeddings
-            # ---------------------------------------
             stage = "embed"
             texts = [chunk["content"] for chunk in chunks]
             embeddings = get_embeddings(texts)
 
-            # ---------------------------------------
-            # Store in vector database
-            # ---------------------------------------
             stage = "store"
-
-            # If re-ingesting a changed document, drop its old chunks first --
-            # a document that shrinks (fewer chunks than before) would
-            # otherwise leave stale entries behind, since upsert only
-            # touches IDs present in the new chunk set.
             db.delete_by_document(pdf["document"])
             db.add_chunks(chunks, embeddings)
 
             total_chunks += len(chunks)
             succeeded += 1
 
-            print(
-                f"  Indexed {len(chunks)} chunk(s) "
-                f"from {len(pages)} page(s).\n"
-            )
+            print(f"  Indexed {len(chunks)} chunk(s) from {len(pages)} page(s).\n")
 
         except Exception as e:
             failed += 1
