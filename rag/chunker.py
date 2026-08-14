@@ -166,20 +166,25 @@ def chunk_document(
     chunk_overlap=150,
     breakpoint_threshold_type="percentile",
 ):
-    """Chunk one document's pages into embedding-ready chunks."""
     splitter = build_splitter(
         method=method,
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
         breakpoint_threshold_type=breakpoint_threshold_type,
     )
-
     chunks = []
+    
+    # Initialize state variable to track context across page boundaries
+    active_section = "Introduction / Unclassified" 
 
     for page in pages:
-        section = detect_section(clean_text(page["text"]))
-        chunks.extend(chunk_text(page, splitter, section))
-
+        cleaned_page_text = clean_text(page["text"])
+        
+        # Pass the rolling section state into the detector
+        active_section = detect_section(cleaned_page_text, current_active_section=active_section)
+        
+        chunks.extend(chunk_text(page, splitter, active_section))
+        
     return chunks
 
 
