@@ -2,6 +2,10 @@
 
 import hashlib
 import re
+
+# precompilation to make regex faster for massive documents
+NUMBERS_ONLY = re.compile(r"\d+")
+MULTIPLE_SPACES = re.compile(r"\s+")
 from langchain_experimental.text_splitter import SemanticChunker
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from rag.embeddings import get_embedding, get_embeddings
@@ -75,10 +79,10 @@ def clean_text(text):
     for line in text.splitlines():
         line = line.strip()
 
-        if not line or re.fullmatch(r"\d+", line):
+        if not line or NUMBERS_ONLY.fullmatch(line):
             continue
 
-        lines.append(re.sub(r"\s+", " ", line))
+        lines.append(MULTIPLE_SPACES.sub(" ", line))
 
     return "\n".join(lines)
 
@@ -157,7 +161,7 @@ def chunk_documents(
 ):
     """Chunk multiple documents."""
     all_chunks = []
-
+# 
     for pages in documents:
         all_chunks.extend(
             chunk_document(
