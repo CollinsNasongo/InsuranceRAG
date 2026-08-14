@@ -14,8 +14,20 @@ METHOD_RECURSIVE = "recursive"
 METHOD_SEMANTIC = "semantic"
 VALID_METHODS = {METHOD_RECURSIVE, METHOD_SEMANTIC}
 
-SECTION_EXCLUSIONS = {"q .", "a ."}
-
+SECTION_EXCLUSIONS = {
+    "q .", "a .","table of contents","page","continued","index"
+    }
+# regex to catch typical policy headers: "1.1.2 Benefit","Section IV" "Part A - Coverage"
+POLICY_HEADER_PATTERN = re.compile(
+    r"^("
+    r"\d+(\.\d+)*"                      # Match 1, 1.1, 1.1.1
+    r"|[A-Z\d]+\."                      # Match A., B., 1.
+    r"|section\s+[a-z\d]+"              # Match Section 4, Section IV
+    r"|part\s+[a-z\d]+"                 # Match Part A, Part 2
+    r"|article\s+[a-z\d]+"              # Match Article 1
+    r")\b.*", 
+    re.IGNORECASE
+)
 
 class _EmbeddingsAdapter:
     """Adapts rag.embeddings to LangChain's Embeddings interface."""
@@ -52,20 +64,39 @@ def build_splitter(
     )
 
 
-def detect_section(text):
-    """Return the first meaningful line as a section heading."""
+def detect_section(text,current_active_section=None):
+    """Updated section heading detector optimized for insurance policies."""
     if not text:
-        return None
+        return current_active_section
 
     for line in text.splitlines():
         line = line.strip()
 
+        # skip the initial defined sections excluded
         if not line or line.isdigit() or line.lower() in SECTION_EXCLUSIONS:
             continue
 
-        return line
+        # skip obvious bullet points or list body items
+        if line.startswith(('-', '•', '*', '■', '–')):
+            continue
+        # length and case constraints : section titles are rarely ultra-long sentences
+        if len(line) > 80:
+            continue
 
-    return None
+        # pattern matching for explicit policy headers
+        is_pattern_match = bool(POLICY_HEADER_PATTERN.match(line))
+
+        # case verification
+        is_upper_or_title = line.isupper() or line[0].isupper()
+
+        # if it passes structural rules and looks like a header, return it
+        if is_upper_or_title and (is_pattern_match or len(line)<50):
+            return line
+
+        break
+
+     
+    return current_active_section
 
 
 def clean_text(text):
