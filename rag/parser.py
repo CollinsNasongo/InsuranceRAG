@@ -6,7 +6,6 @@ Expected structure: docs/insurance_policies/provider/policy_type/*.pdf
 import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
-
 import fitz
 import pymupdf4llm
 
