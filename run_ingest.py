@@ -1,4 +1,4 @@
-from rag.ingest import ingest
+from rag.ingestion_pipeline.ingest import ingest
 
 if __name__ == "__main__":
-    ingest(reset_db=True)
+    ingest(reset_db=False)

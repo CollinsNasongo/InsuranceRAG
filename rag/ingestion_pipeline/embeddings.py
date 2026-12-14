@@ -4,7 +4,7 @@ import time
 
 from openai import OpenAI, APIError, RateLimitError, APIConnectionError
 
-from rag.config import OPENAI_API_KEY, EMBEDDING_MODEL
+from rag.settings.config import OPENAI_API_KEY, EMBEDDING_MODEL
 
 client = OpenAI(api_key=OPENAI_API_KEY)
 
@@ -14,7 +14,7 @@ INITIAL_BACKOFF_SECONDS = 1.0
 
 
 def _validate_and_clean(texts: list[str]) -> list[str]:
-    """Strip texts and raise if any are empty."""
+    """Strip texts and raise error if any are empty."""
     cleaned = []
 
     for i, text in enumerate(texts):
@@ -51,6 +51,9 @@ def _embed_batch(texts: list[str]) -> list[list[float]]:
 
         except APIError:
             raise
+
+    # Unreachable: the last attempt either returns or raises. Keeps type checkers happy.
+    raise RuntimeError("Embedding retries exhausted.")
 
 
 def get_embeddings(texts: list[str]) -> list[list[float]]:

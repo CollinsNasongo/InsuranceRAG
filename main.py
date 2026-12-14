@@ -1,7 +1,8 @@
 """Main entry point for the Insurance RAG application."""
 
-from rag.query import ask, MAX_RELEVANT_DISTANCE
-from rag.vectordb import VectorDB
+from rag.query_pipeline.query import ask
+from rag.ingestion_pipeline.vectordb import VectorDB
+from rag.settings.rag_properties import MAX_RELEVANT_DISTANCE
 
 DEBUG_DISTANCES = True
 

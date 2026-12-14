@@ -2,14 +2,20 @@
 
 import hashlib
 import re
+from langchain_core.embeddings import Embeddings
+from langchain_experimental.text_splitter import BreakpointThresholdType, SemanticChunker
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from rag.ingestion_pipeline.embeddings import get_embedding, get_embeddings
+from rag.settings.rag_properties import (
+    CHUNK_OVERLAP,
+    CHUNK_SIZE,
+    CHUNKING_METHOD,
+    SEMANTIC_BREAKPOINT_TYPE,
+)
 
 # precompilation to make regex faster for massive documents
 NUMBERS_ONLY = re.compile(r"\d+")
 MULTIPLE_SPACES = re.compile(r"\s+")
-from langchain_experimental.text_splitter import SemanticChunker
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from rag.embeddings import get_embedding, get_embeddings
-
 METHOD_RECURSIVE = "recursive"
 METHOD_SEMANTIC = "semantic"
 VALID_METHODS = {METHOD_RECURSIVE, METHOD_SEMANTIC}
@@ -29,7 +35,7 @@ POLICY_HEADER_PATTERN = re.compile(
     re.IGNORECASE
 )
 
-class _EmbeddingsAdapter:
+class _EmbeddingsAdapter(Embeddings):
     """Adapts rag.embeddings to LangChain's Embeddings interface."""
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
@@ -40,10 +46,10 @@ class _EmbeddingsAdapter:
 
 
 def build_splitter(
-    method=METHOD_RECURSIVE,
-    chunk_size=1200,
-    chunk_overlap=150,
-    breakpoint_threshold_type="percentile",
+    method=CHUNKING_METHOD,
+    chunk_size=CHUNK_SIZE,
+    chunk_overlap=CHUNK_OVERLAP,
+    breakpoint_threshold_type: BreakpointThresholdType = SEMANTIC_BREAKPOINT_TYPE,
 ):
     """Build a text splitter exposing .split_text(text)."""
     if method not in VALID_METHODS:
@@ -63,6 +69,23 @@ def build_splitter(
         breakpoint_threshold_type=breakpoint_threshold_type,
     )
 
+def clean_text(text):
+    """Normalize whitespace and strip page-number lines."""
+    if not text:
+        return ""
+
+    text = text.replace("\xa0", " ")
+    lines = []
+
+    for line in text.splitlines():
+        line = line.strip()
+
+        if not line or NUMBERS_ONLY.fullmatch(line):
+            continue
+
+        lines.append(MULTIPLE_SPACES.sub(" ", line))
+
+    return "\n".join(lines)
 
 def detect_section(text,current_active_section=None):
     """Updated section heading detector optimized for insurance policies."""
@@ -98,24 +121,6 @@ def detect_section(text,current_active_section=None):
      
     return current_active_section
 
-
-def clean_text(text):
-    """Normalize whitespace and strip page-number lines."""
-    if not text:
-        return ""
-
-    text = text.replace("\xa0", " ")
-    lines = []
-
-    for line in text.splitlines():
-        line = line.strip()
-
-        if not line or NUMBERS_ONLY.fullmatch(line):
-            continue
-
-        lines.append(MULTIPLE_SPACES.sub(" ", line))
-
-    return "\n".join(lines)
 
 
 def make_chunk_id(document_hash, page, chunk_type, index):
@@ -161,10 +166,10 @@ def chunk_text(page, splitter, section):
 
 def chunk_document(
     pages,
-    method=METHOD_RECURSIVE,
-    chunk_size=1200,
-    chunk_overlap=150,
-    breakpoint_threshold_type="percentile",
+    method=CHUNKING_METHOD,
+    chunk_size=CHUNK_SIZE,
+    chunk_overlap=CHUNK_OVERLAP,
+    breakpoint_threshold_type: BreakpointThresholdType = SEMANTIC_BREAKPOINT_TYPE,
 ):
     splitter = build_splitter(
         method=method,
@@ -190,10 +195,10 @@ def chunk_document(
 
 def chunk_documents(
     documents,
-    method=METHOD_RECURSIVE,
-    chunk_size=1200,
-    chunk_overlap=150,
-    breakpoint_threshold_type="percentile",
+    method=CHUNKING_METHOD,
+    chunk_size=CHUNK_SIZE,
+    chunk_overlap=CHUNK_OVERLAP,
+    breakpoint_threshold_type: BreakpointThresholdType = SEMANTIC_BREAKPOINT_TYPE,
 ):
     """Chunk multiple documents."""
     all_chunks = []

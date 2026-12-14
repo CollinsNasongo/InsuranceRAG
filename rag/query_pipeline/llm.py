@@ -3,16 +3,14 @@ LLM interaction module for the insurance policy RAG assistant.
 """
 
 import time
-
 from openai import OpenAI, APIError, RateLimitError, APIConnectionError
-
-from rag.config import CHAT_MODEL, OPENAI_API_KEY
+from rag.settings.config import CHAT_MODEL, OPENAI_API_KEY
+from rag.settings.rag_properties import LLM_MAX_TOKENS, LLM_TEMPERATURE
 
 client = OpenAI(api_key=OPENAI_API_KEY)
 
 MAX_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 1.0
-MAX_TOKENS = 500
 
 SYSTEM_MESSAGE = (
     "You answer insurance questions using only the supplied context. "
@@ -50,8 +48,8 @@ def generate_answer(prompt: str) -> str:
                     {"role": "system", "content": SYSTEM_MESSAGE},
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0,
-                max_tokens=MAX_TOKENS,
+                temperature=LLM_TEMPERATURE,
+                max_tokens=LLM_MAX_TOKENS,
             )
 
             content = response.choices[0].message.content
