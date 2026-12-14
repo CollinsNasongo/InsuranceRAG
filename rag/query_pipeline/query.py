@@ -6,6 +6,18 @@ from rag.query_pipeline.prompt import build_prompt
 from rag.ingestion_pipeline.vectordb import VectorDB
 from rag.settings.rag_properties import MAX_RELEVANT_DISTANCE, TOP_K
 
+# Print the full context sent to the LLM before each call.
+DEBUG_LLM_CONTEXT = True
+
+
+def _print_llm_context(chunks: list[dict]) -> None:
+    """Print every chunk passed to the LLM: source file, page and full text."""
+    print(f"\n===== LLM CONTEXT ({len(chunks)} chunks) =====")
+    for i, chunk in enumerate(chunks, start=1):
+        print(f"\n--- [{i}] {chunk['document']} | page {chunk['page']} ---")
+        print(chunk["text"])
+    print("\n===== END LLM CONTEXT =====\n")
+
 
 def retrieve(db: VectorDB, question: str, top_k: int = TOP_K) -> list[dict]:
     """Embed a question and return its top_k retrieved chunks, unfiltered."""
@@ -34,6 +46,8 @@ def ask(db: VectorDB, question: str, top_k: int = TOP_K, max_distance: float = M
         return {"answer": None, "chunks": chunks, "relevant_chunks": []}
 
     prompt = build_prompt(question=question, chunks=relevant_chunks)
+    if DEBUG_LLM_CONTEXT:
+        _print_llm_context(relevant_chunks)
     answer = generate_answer(prompt)
 
     return {"answer": answer, "chunks": chunks, "relevant_chunks": relevant_chunks}

@@ -12,7 +12,7 @@
   "retrieval": {
     "_comment": "Takes effect on the next question.",
     "top_k": 5,
-    "max_relevant_distance": 0.75
+    "max_relevant_distance": 0.5
   },
 
   "generation": {
