@@ -20,20 +20,32 @@ METHOD_RECURSIVE = "recursive"
 METHOD_SEMANTIC = "semantic"
 VALID_METHODS = {METHOD_RECURSIVE, METHOD_SEMANTIC}
 
-SECTION_EXCLUSIONS = {
-    "q .", "a .","table of contents","page","continued","index"
-    }
-# regex to catch typical policy headers: "1.1.2 Benefit","Section IV" "Part A - Coverage"
-POLICY_HEADER_PATTERN = re.compile(
-    r"^("
-    r"\d+(\.\d+)*"                      # Match 1, 1.1, 1.1.1
-    r"|[A-Z\d]+\."                      # Match A., B., 1.
-    r"|section\s+[a-z\d]+"              # Match Section 4, Section IV
-    r"|part\s+[a-z\d]+"                 # Match Part A, Part 2
-    r"|article\s+[a-z\d]+"              # Match Article 1
-    r")\b.*", 
-    re.IGNORECASE
+DEFAULT_SECTION = "Introduction / Unclassified"
+# Label for a table that opens a page with no heading of its own (and does not
+# continue a table from the previous page): brochures put benefit-limit
+# tables on pages like this, and inheriting the last heading mislabels them.
+HEADLESS_TABLE_SECTION = "Benefits table"
+
+# Headings: parser.py outputs markdown, so headings arrive as "# Title" ... "###### Title".
+MARKDOWN_HEADING = re.compile(r"^#{1,6}\s+(.+)$")
+# Plain-text fallback for formal policy wordings: "Section 4 ...", "Part A - Coverage".
+# Numbered lines ("1. ...", "2.1 ...") are NOT treated as headings: in these
+# documents they are almost always list items (conditions, exclusions).
+KEYWORD_HEADING = re.compile(
+    r"^(section|part|article|schedule|chapter)\s+([\dIVXLC]+|[A-Z])\b.*$",
+    re.IGNORECASE,
 )
+
+# Markdown/HTML noise removed from heading text.
+HTML_TAG = re.compile(r"<[^>]+>")
+# "**Plan Summar** **y**" -> "**Plan Summary**" (a word split across bold runs).
+SPLIT_BOLD_WORD = re.compile(r"\*\*\s+\*\*(?=[a-z]{1,2}\*\*)")
+# "P R E M I U M" -> "PREMIUM" (letter-spaced display text).
+SPACED_LETTERS = re.compile(r"\b(?:[A-Za-z] ){2,}[A-Za-z]\b")
+EMPHASIS_UNDERSCORE = re.compile(r"(?<!\w)_+|_+(?!\w)")
+
+MAX_HEADING_LENGTH = 120
+MIN_HEADING_LETTERS = 3
 
 class _EmbeddingsAdapter(Embeddings):
     """Adapts rag.embeddings to LangChain's Embeddings interface."""
@@ -87,40 +99,118 @@ def clean_text(text):
 
     return "\n".join(lines)
 
-def detect_section(text,current_active_section=None):
-    """Updated section heading detector optimized for insurance policies."""
-    if not text:
-        return current_active_section
+def clean_heading(text):
+    """Strip markdown/HTML formatting from heading text, leaving a readable label."""
+    text = text.replace("<br>", " ")
+    text = HTML_TAG.sub("", text)
+    text = SPLIT_BOLD_WORD.sub("", text)
+    text = text.replace("*", "")
+    text = EMPHASIS_UNDERSCORE.sub("", text)
+    text = SPACED_LETTERS.sub(lambda m: m.group().replace(" ", ""), text)
+    text = MULTIPLE_SPACES.sub(" ", text)
+    return text.strip(" :.-–")
 
-    for line in text.splitlines():
-        line = line.strip()
 
-        # skip the initial defined sections excluded
-        if not line or line.isdigit() or line.lower() in SECTION_EXCLUSIONS:
+def detect_section(line):
+    """Return the cleaned section title if `line` is a heading, otherwise None.
+
+    A heading is a markdown heading ("## **Exclusions**") or a plain line that
+    starts with Section/Part/Article/Schedule/Chapter. Headings that are really
+    notes or too short/long to be a title are rejected.
+    """
+    line = line.strip()
+
+    match = MARKDOWN_HEADING.match(line)
+    if match:
+        raw = match.group(1)
+    elif KEYWORD_HEADING.match(line):
+        raw = line
+    else:
+        return None
+
+    title = clean_heading(raw)
+
+    # "(These are some of the exclusions...)" is a note under a heading, not a heading.
+    if title.startswith("("):
+        return None
+    if len(title) > MAX_HEADING_LENGTH:
+        return None
+    if sum(ch.isalpha() for ch in title) < MIN_HEADING_LETTERS:
+        return None
+
+    return title
+
+
+def _heading_level(line):
+    """Markdown heading depth: "#" -> 1 ... "######" -> 6; plain-text headings -> 1."""
+    stripped = line.lstrip()
+    level = len(stripped) - len(stripped.lstrip("#"))
+    return level or 1
+
+
+def _is_table_line(line):
+    """True for a markdown table row ("|a|b|")."""
+    return line.lstrip().startswith("|")
+
+
+def split_into_sections(text, active_section, previous_page_ended_in_table=False):
+    """Split page text at headings into (section, text) segments.
+
+    `active_section` is the section in force at the top of the page (carried
+    over from the previous page). Each heading line starts a new segment and
+    stays in it, so the chunk text still shows the heading. Consecutive
+    headings with no text between them are merged into one segment, labelled
+    with the last heading.
+
+    If a heading is directly followed by a deeper one ("### What you get" then
+    "##### Welcome Pack"), the label keeps both: "What you get > Welcome Pack".
+
+    If the page opens with a table and the previous page did not end in one,
+    the table is new and has no heading: it is labelled HEADLESS_TABLE_SECTION
+    instead of inheriting an unrelated heading from the previous page.
+
+    Returns (segments, section_at_end_of_page, page_ends_in_table).
+    """
+    lines_in = text.splitlines()
+
+    if lines_in and _is_table_line(lines_in[0]) and not previous_page_ended_in_table:
+        active_section = HEADLESS_TABLE_SECTION
+
+    segments = []
+    lines = []
+    has_body = False
+    previous_level = None  # level of the last heading in the current run of headings
+
+    for line in lines_in:
+        heading = detect_section(line)
+
+        if heading is not None:
+            level = _heading_level(line)
+
+            if has_body:
+                segments.append((active_section, "\n".join(lines)))
+                lines = []
+                has_body = False
+                previous_level = None
+
+            if previous_level is not None and level > previous_level:
+                active_section = f"{active_section} > {heading}"
+            else:
+                active_section = heading
+
+            previous_level = level
+            lines.append(line)
             continue
 
-        # skip obvious bullet points or list body items
-        if line.startswith(('-', '•', '*', '■', '–')):
-            continue
-        # length and case constraints : section titles are rarely ultra-long sentences
-        if len(line) > 80:
-            continue
+        lines.append(line)
+        has_body = True
 
-        # pattern matching for explicit policy headers
-        is_pattern_match = bool(POLICY_HEADER_PATTERN.match(line))
+    if lines:
+        segments.append((active_section, "\n".join(lines)))
 
-        # case verification
-        is_upper_or_title = line.isupper() or line[0].isupper()
+    ends_in_table = bool(lines_in) and _is_table_line(lines_in[-1])
 
-        # if it passes structural rules and looks like a header, return it
-        if is_upper_or_title and (is_pattern_match or len(line)<50):
-            return line
-
-        break
-
-     
-    return current_active_section
-
+    return segments, active_section, ends_in_table
 
 
 def make_chunk_id(document_hash, page, chunk_type, index):
@@ -132,36 +222,52 @@ def make_chunk_id(document_hash, page, chunk_type, index):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def chunk_text(page, splitter, section):
-    """Chunk page prose using the given splitter."""
+def chunk_page(page, splitter, active_section, previous_page_ended_in_table=False):
+    """Chunk one page, labelling each chunk with the section it falls under.
+
+    Returns (chunks, section_at_end_of_page, page_ends_in_table) so the
+    caller can carry that state over to the next page.
+    """
     text = clean_text(page["text"])
 
     if not text:
-        return []
+        return [], active_section, previous_page_ended_in_table
+
+    segments, active_section, ends_in_table = split_into_sections(
+        text, active_section, previous_page_ended_in_table
+    )
 
     chunks = []
+    idx = 0  # numbered across the whole page so chunk IDs stay unique
 
-    for idx, piece in enumerate(splitter.split_text(text), start=1):
-        piece = piece.strip()
+    for section, segment_text in segments:
+        for piece in splitter.split_text(segment_text):
+            piece = piece.strip()
 
-        if not piece:
-            continue
+            if not piece:
+                continue
 
-        chunks.append({
-            "chunk_id": make_chunk_id(page["document_hash"], page["page"], "text", idx),
-            "chunk_type": "text",
-            "content": piece,
-            "section": section,
-            "provider": page["provider"],
-            "policy_type": page["policy_type"],
-            "document": page["document"],
-            "document_hash": page["document_hash"],
-            "page": page["page"],
-            "total_pages": page["total_pages"],
-            "extracted_at": page["extracted_at"],
-        })
+            idx += 1
+            chunks.append(_make_chunk(page, piece, section, idx))
 
-    return chunks
+    return chunks, active_section, ends_in_table
+
+
+def _make_chunk(page, piece, section, idx):
+    """Build a chunk record from a page record and one piece of its text."""
+    return {
+        "chunk_id": make_chunk_id(page["document_hash"], page["page"], "text", idx),
+        "chunk_type": "text",
+        "content": piece,
+        "section": section,
+        "provider": page["provider"],
+        "policy_type": page["policy_type"],
+        "document": page["document"],
+        "document_hash": page["document_hash"],
+        "page": page["page"],
+        "total_pages": page["total_pages"],
+        "extracted_at": page["extracted_at"],
+    }
 
 
 def chunk_document(
@@ -178,18 +284,18 @@ def chunk_document(
         breakpoint_threshold_type=breakpoint_threshold_type,
     )
     chunks = []
-    
-    # Initialize state variable to track context across page boundaries
-    active_section = "Introduction / Unclassified" 
+
+    # The section carries across pages: a page that does not start with a
+    # heading continues the section the previous page ended in.
+    active_section = DEFAULT_SECTION
+    in_table = False
 
     for page in pages:
-        cleaned_page_text = clean_text(page["text"])
-        
-        # Pass the rolling section state into the detector
-        active_section = detect_section(cleaned_page_text, current_active_section=active_section)
-        
-        chunks.extend(chunk_text(page, splitter, active_section))
-        
+        page_chunks, active_section, in_table = chunk_page(
+            page, splitter, active_section, in_table
+        )
+        chunks.extend(page_chunks)
+
     return chunks
 
 
