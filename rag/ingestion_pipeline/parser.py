@@ -9,30 +9,6 @@ from pathlib import Path
 import fitz
 import pymupdf4llm
 
-
-def compute_file_hash(path, chunk_size=65536):
-    """Stream-hash a file with MD5.
-
-    Args:
-        path: Path to the file to hash.
-        chunk_size: Bytes read per iteration.
-
-    Returns:
-        Hex digest string, or None if the file could not be read.
-    """
-    hasher = hashlib.md5()
-
-    try:
-        with open(path, "rb") as f:
-            while chunk := f.read(chunk_size):
-                hasher.update(chunk)
-    except OSError as e:
-        print(f"Failed to hash {path}: {e}")
-        return None
-
-    return hasher.hexdigest()
-
-
 def discover_pdfs(root_folder):
     """Recursively find PDFs and extract metadata from their path.
 
@@ -63,6 +39,29 @@ def discover_pdfs(root_folder):
         })
 
     return pdfs
+
+
+def compute_file_hash(path, chunk_size=65536):
+    """Stream-hash a file with MD5.
+
+    Args:
+        path: Path to the file to hash.
+        chunk_size: Bytes read per iteration.
+
+    Returns:
+        Hex digest string, or None if the file could not be read.
+    """
+    hasher = hashlib.md5()
+
+    try:
+        with open(path, "rb") as f:
+            while chunk := f.read(chunk_size):
+                hasher.update(chunk)
+    except OSError as e:
+        print(f"Failed to hash {path}: {e}")
+        return None
+
+    return hasher.hexdigest()
 
 
 def extract_text(pdf_info):
@@ -101,6 +100,10 @@ def extract_text(pdf_info):
     pages = []
 
     for chunk in page_chunks:
+        # page_chunks=True yields one dict per page; the library's type hints say str
+        if not isinstance(chunk, dict):
+            continue
+
         page_number = chunk.get("metadata", {}).get("page_number")
         text = (chunk.get("text") or "").strip()
 

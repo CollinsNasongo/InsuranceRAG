@@ -3,7 +3,8 @@
 import chromadb
 from chromadb.config import Settings
 
-from rag.config import CHROMA_DIR
+from rag.settings.config import CHROMA_DIR
+from rag.settings.rag_properties import TOP_K
 
 EMPTY_SECTION_PLACEHOLDER = ""
 
@@ -113,7 +114,7 @@ class VectorDB:
     def search(
         self,
         embedding: list[float],
-        top_k: int = 5,
+        top_k: int = TOP_K,
         where: dict | None = None,
     ) -> list[dict]:
         """Run a similarity search and return normalized results."""
@@ -141,6 +142,19 @@ class VectorDB:
         ids = response["ids"]
         docs = response["documents"]
         metadata = response["metadatas"]
+
+        return [
+            self._normalize_result(ids[i], docs[i], metadata[i])
+            for i in range(len(ids))
+        ]
+
+    def search_by_document(self, document: str, limit: int = 1) -> list[dict]:
+        """Return up to `limit` stored chunks for a source document (no similarity ranking)."""
+        response = self.collection.get(where={"document": document}, limit=limit)
+
+        ids = response["ids"]
+        docs = response["documents"] or []
+        metadata = response["metadatas"] or []
 
         return [
             self._normalize_result(ids[i], docs[i], metadata[i])

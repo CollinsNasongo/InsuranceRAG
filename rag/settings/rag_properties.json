@@ -1,0 +1,23 @@
+{
+  "_comment": "Tunable RAG pipeline settings. Keys starting with '_' are notes and are ignored. See rag/settings/rag_properties.py for what each setting does and its allowed values.",
+
+  "ingestion": {
+    "_comment": "Changes here take effect only after re-ingesting with reset_db=True.",
+    "chunking_method": "semantic",
+    "chunk_size": 1200,
+    "chunk_overlap": 150,
+    "semantic_breakpoint_type": "percentile"
+  },
+
+  "retrieval": {
+    "_comment": "Takes effect on the next question.",
+    "top_k": 5,
+    "max_relevant_distance": 0.75
+  },
+
+  "generation": {
+    "_comment": "Takes effect on the next question.",
+    "temperature": 0.0,
+    "max_tokens": 500
+  }
+}

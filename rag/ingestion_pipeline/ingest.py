@@ -1,10 +1,11 @@
 """Document ingestion pipeline."""
 
-from rag.config import DOCS_DIR
-from rag.parser import discover_pdfs, extract_text
-from rag.chunker import chunk_document, METHOD_RECURSIVE, METHOD_SEMANTIC
-from rag.embeddings import get_embeddings
-from rag.vectordb import VectorDB
+from rag.settings.config import DOCS_DIR
+from rag.settings.rag_properties import CHUNKING_METHOD
+from rag.ingestion_pipeline.parser import discover_pdfs, extract_text
+from rag.ingestion_pipeline.chunker import chunk_document
+from rag.ingestion_pipeline.embeddings import get_embeddings
+from rag.ingestion_pipeline.vectordb import VectorDB
 
 
 def _existing_hash_for(db: VectorDB, document: str) -> str | None:
@@ -16,7 +17,7 @@ def _existing_hash_for(db: VectorDB, document: str) -> str | None:
     return existing[0].get("document_hash") or None
 
 
-def ingest(reset_db: bool = False, method: str = METHOD_SEMANTIC, skip_unchanged: bool = True):
+def ingest(reset_db: bool = False, method: str = CHUNKING_METHOD, skip_unchanged: bool = True):
     """Discover, extract, chunk, embed, and store PDFs in the vector database."""
     db = VectorDB()
 
@@ -93,7 +94,3 @@ def ingest(reset_db: bool = False, method: str = METHOD_SEMANTIC, skip_unchanged
     print(f"Documents failed     : {failed}")
     print(f"Chunks added this run: {total_chunks}")
     print(f"Total chunks in DB   : {db.count()}")
-
-
-if __name__ == "__main__":
-    ingest(reset_db=True)
