@@ -2,6 +2,7 @@
 
 import chromadb
 from chromadb.config import Settings
+import json
 
 from rag.settings.config import CHROMA_DIR
 from rag.settings.rag_properties import TOP_K
@@ -57,7 +58,11 @@ class VectorDB:
             "page": chunk["page"],
             "total_pages": chunk["total_pages"],
             "chunk_type": chunk["chunk_type"],
+            "content_type": chunk.get("content_type", "narrative"),
             "section": chunk.get("section") or EMPTY_SECTION_PLACEHOLDER,
+            "table_title": chunk.get("table_title") or "",
+            "table_index": chunk.get("table_index") or 0,
+            "table_headers": json.dumps(chunk.get("headers", []), ensure_ascii=False),
             "extracted_at": chunk["extracted_at"],
         }
 
@@ -79,7 +84,11 @@ class VectorDB:
             "page": metadata["page"],
             "total_pages": metadata.get("total_pages"),
             "chunk_type": metadata.get("chunk_type"),
+            "content_type": metadata.get("content_type", "narrative"),
             "section": metadata.get("section") or None,
+            "table_title": metadata.get("table_title") or None,
+            "table_index": metadata.get("table_index") or None,
+            "table_headers": metadata.get("table_headers") or "[]",
         }
 
         if distance is not None:

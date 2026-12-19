@@ -4,7 +4,7 @@
   "ingestion": {
     "_comment": "Changes here take effect only after re-ingesting with reset_db=True.",
     "chunking_method": "semantic",
-    "chunk_size": 1200,
+    "chunk_size": 1500,
     "chunk_overlap": 150,
     "semantic_breakpoint_type": "percentile"
   },
@@ -17,7 +17,7 @@
 
   "generation": {
     "_comment": "Takes effect on the next question.",
-    "temperature": 0.0,
+    "temperature": 0.2,
     "max_tokens": 500
   }
 }

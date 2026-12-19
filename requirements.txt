@@ -8,6 +8,12 @@ chromadb>=1.0.15
 PyMuPDF>=1.26.0
 pymupdf-layout>=1.28.0
 pymupdf4llm
+pdfplumber>=0.11.0
+# Scanned-page fallback. PaddleOCR is lazy-loaded and only runs below
+# RAG_OCR_MIN_CHARS; RAG_OCR_ENABLED=false disables it.
+paddleocr>=3.0.0
+paddlepaddle>=3.0.0
+Pillow>=10.0.0
 
 # Environment Variables
 python-dotenv>=1.1.0
@@ -20,7 +26,7 @@ uvicorn>=0.35.0
 streamlit>=1.48.0
 
 # Utilities
-numpy>=2.3.0
+numpy>=2.3.0,<2.4
 tqdm>=4.67.0
 
 # Text splitting

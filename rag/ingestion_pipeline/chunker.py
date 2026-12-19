@@ -222,12 +222,20 @@ def make_chunk_id(document_hash, page, chunk_type, index):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def chunk_page(page, splitter, active_section, previous_page_ended_in_table=False):
+def chunk_page(page, splitter, active_section, previous_page_ended_in_table=False,
+               chunk_size=CHUNK_SIZE):
     """Chunk one page, labelling each chunk with the section it falls under.
 
     Returns (chunks, section_at_end_of_page, page_ends_in_table) so the
     caller can carry that state over to the next page.
     """
+    if page.get("content_type", "narrative") == "table":
+        pieces = _chunk_table(page, chunk_size)
+        section = page.get("table_title") or HEADLESS_TABLE_SECTION
+        chunks = [_make_chunk(page, piece, section, idx)
+                  for idx, piece in enumerate(pieces, start=1) if piece.strip()]
+        return chunks, active_section, previous_page_ended_in_table
+
     text = clean_text(page["text"])
 
     if not text:
@@ -255,9 +263,12 @@ def chunk_page(page, splitter, active_section, previous_page_ended_in_table=Fals
 
 def _make_chunk(page, piece, section, idx):
     """Build a chunk record from a page record and one piece of its text."""
+    content_type = page.get("content_type", "narrative")
+    id_type = f"table-{page.get('table_index', 1)}" if content_type == "table" else "text"
     return {
-        "chunk_id": make_chunk_id(page["document_hash"], page["page"], "text", idx),
-        "chunk_type": "text",
+        "chunk_id": make_chunk_id(page["document_hash"], page["page"], id_type, idx),
+        "chunk_type": "table" if content_type == "table" else "text",
+        "content_type": content_type,
         "content": piece,
         "section": section,
         "provider": page["provider"],
@@ -267,7 +278,45 @@ def _make_chunk(page, piece, section, idx):
         "page": page["page"],
         "total_pages": page["total_pages"],
         "extracted_at": page["extracted_at"],
+        "table_title": page.get("table_title"),
+        "table_index": page.get("table_index"),
+        "headers": page.get("headers", []),
     }
+
+
+def _table_markdown(headers, rows):
+    """Render a table chunk, repeating its headings for each row group."""
+    def cell(value):
+        return str(value or "").replace("|", r"\|").replace("\n", "<br>").strip()
+
+    lines = ["| " + " | ".join(cell(value) for value in headers) + " |",
+             "| " + " | ".join("---" for _ in headers) + " |"]
+    lines.extend("| " + " | ".join(cell(value) for value in row) + " |" for row in rows)
+    return "\n".join(lines)
+
+
+def _chunk_table(page, chunk_size):
+    """Keep tables intact when possible; split oversized tables at row boundaries."""
+    headers = page.get("headers") or []
+    rows = page.get("rows") or []
+    if not headers:
+        text = page.get("table_text") or page.get("text") or ""
+        return [text] if text.strip() else []
+
+    title = page.get("table_title")
+    prefix = f"Table: {title}\n" if title else ""
+    groups = []
+    current = []
+    for row in rows:
+        candidate = _table_markdown(headers, current + [row])
+        if current and len(prefix + candidate) > chunk_size:
+            groups.append(current)
+            current = [row]
+        else:
+            current.append(row)
+    if current or not groups:
+        groups.append(current)
+    return [prefix + _table_markdown(headers, group) for group in groups]
 
 
 def chunk_document(
@@ -292,7 +341,7 @@ def chunk_document(
 
     for page in pages:
         page_chunks, active_section, in_table = chunk_page(
-            page, splitter, active_section, in_table
+            page, splitter, active_section, in_table, chunk_size=chunk_size
         )
         chunks.extend(page_chunks)
 
