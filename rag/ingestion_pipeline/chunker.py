@@ -2,10 +2,12 @@
 
 import hashlib
 import re
+from datetime import datetime, timezone
+from pathlib import Path
 from langchain_core.embeddings import Embeddings
 from langchain_experimental.text_splitter import BreakpointThresholdType, SemanticChunker
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from rag.ingestion_pipeline.embeddings import get_embedding, get_embeddings
+from rag.utils.embeddings import get_embedding, get_embeddings
 from rag.settings.rag_properties import (
     CHUNK_OVERLAP,
     CHUNK_SIZE,
@@ -326,6 +328,31 @@ def chunk_document(
     chunk_overlap=CHUNK_OVERLAP,
     breakpoint_threshold_type: BreakpointThresholdType = SEMANTIC_BREAKPOINT_TYPE,
 ):
+    if isinstance(pages, (str, Path)):
+        markdown_path = Path(pages)
+        text = markdown_path.read_text(encoding="utf-8")
+        parts = markdown_path.parts
+        try:
+            extracts_index = max(i for i, part in enumerate(parts) if part.casefold() == "raw_extracts")
+            hierarchy = parts[extracts_index + 1:-2]
+            category, provider = hierarchy[:2]
+            policy_type = "/".join(hierarchy[2:-1]) if len(hierarchy) > 3 else hierarchy[2]
+        except (ValueError, IndexError):
+            category, provider, policy_type = "", "", ""
+        document = markdown_path.stem.removesuffix("_paddleocr_vl_docling")
+        pages = [{
+            "text": text,
+            "page": 1,
+            "provider": provider,
+            "policy_type": policy_type,
+            "document": document,
+            "document_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "total_pages": 1,
+            "extracted_at": datetime.fromtimestamp(
+                markdown_path.stat().st_mtime, tz=timezone.utc
+            ).isoformat(),
+        }]
+
     splitter = build_splitter(
         method=method,
         chunk_size=chunk_size,

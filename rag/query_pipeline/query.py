@@ -1,6 +1,6 @@
 """Query pipeline for the Insurance RAG application."""
 
-from rag.ingestion_pipeline.embeddings import get_embedding
+from rag.utils.embeddings import get_embedding
 from rag.query_pipeline.llm import generate_answer
 from rag.query_pipeline.prompt import build_prompt
 from rag.ingestion_pipeline.vectordb import VectorDB
