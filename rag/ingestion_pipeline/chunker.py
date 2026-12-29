@@ -1,6 +1,7 @@
 """Chunking module for extracted insurance policy pages."""
 
 import hashlib
+import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -321,6 +322,110 @@ def _chunk_table(page, chunk_size):
     return [prefix + _table_markdown(headers, group) for group in groups]
 
 
+def _load_page_records(markdown_path):
+    """Load original page records from the extraction handoff, never from text splits."""
+    source_stem = markdown_path.stem.removesuffix("_paddleocr_vl_docling")
+    records_path = markdown_path.with_name(f"{source_stem}_pages.json")
+
+    if records_path.exists():
+        payload = json.loads(records_path.read_text(encoding="utf-8"))
+        pages = payload.get("pages") if isinstance(payload, dict) else None
+        total_pages = payload.get("total_pages") if isinstance(payload, dict) else None
+        if not isinstance(pages, list) or not pages:
+            raise ValueError(f"Page records are missing or empty: {records_path}")
+        if not isinstance(total_pages, int) or total_pages < 1:
+            raise ValueError(f"Invalid total_pages in page records: {records_path}")
+        return pages, total_pages
+
+    # Older extraction runs saved one DoclingDocument JSON per original PDF page.
+    # These records contain page provenance and remain a reliable source of boundaries.
+    page_files = []
+    pattern = re.compile(
+        rf"^{re.escape(source_stem)}_paddleocr_vl_page_(\d+)\.docling\.json$"
+    )
+    for candidate in markdown_path.parent.glob(f"{source_stem}_paddleocr_vl_page_*.docling.json"):
+        match = pattern.match(candidate.name)
+        if match:
+            page_files.append((int(match.group(1)), candidate))
+    page_files.sort(key=lambda item: item[0])
+    if page_files:
+        page_numbers = [page for page, _ in page_files]
+        expected = list(range(1, len(page_files) + 1))
+        if page_numbers != expected:
+            raise ValueError(
+                f"Per-page extraction records are incomplete for {markdown_path}: "
+                f"found pages {page_numbers}"
+            )
+        try:
+            from docling_core.types.doc import DoclingDocument
+        except ImportError as exc:
+            raise RuntimeError(
+                "docling-core is required to read the existing per-page extraction JSON"
+            ) from exc
+        pages = []
+        for page_number, page_file in page_files:
+            document = DoclingDocument.model_validate_json(
+                page_file.read_text(encoding="utf-8")
+            )
+            pages.append({"page": page_number, "text": document.export_to_markdown()})
+        return pages, len(pages)
+
+    raise ValueError(
+        f"Cannot recover original PDF page numbers for {markdown_path}: "
+        "no page-level extraction records were found. Re-extract this PDF before ingestion."
+    )
+
+
+def _prepare_page_records(pages, total_pages=None, document_hash=None):
+    """Validate page-level input and assign one stable hash to the whole document."""
+    if not isinstance(pages, list) or not pages:
+        return []
+    if any(not isinstance(page, dict) or not isinstance(page.get("page"), int) for page in pages):
+        raise ValueError("Page-level records must each include an integer original 'page' number.")
+
+    page_numbers = [page["page"] for page in pages]
+    if len(set(page_numbers)) != len(page_numbers) or any(page < 1 for page in page_numbers):
+        raise ValueError(f"Invalid or duplicate original page numbers: {page_numbers}")
+    inferred_total = max(page_numbers)
+    total_pages = total_pages or next(
+        (page.get("total_pages") for page in pages if page.get("total_pages")),
+        inferred_total,
+    )
+    if not isinstance(total_pages, int) or total_pages < inferred_total:
+        raise ValueError(f"Invalid total page count {total_pages} for pages {page_numbers}.")
+    if sorted(page_numbers) != list(range(1, total_pages + 1)):
+        raise ValueError(
+            f"Page records do not cover all original pages 1 through {total_pages}: {page_numbers}"
+        )
+
+    pages = sorted(pages, key=lambda page: page["page"])
+    if not document_hash:
+        content = json.dumps(
+            [
+                {
+                    key: page.get(key)
+                    for key in (
+                        "page", "text", "content_type", "table_title", "table_text",
+                        "headers", "rows",
+                    )
+                }
+                for page in pages
+            ],
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        document_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
+    for page in pages:
+        page["document_hash"] = document_hash
+        page["total_pages"] = total_pages
+        page.setdefault("provider", "")
+        page.setdefault("policy_type", "")
+        page.setdefault("document", "")
+        page.setdefault("extracted_at", now)
+    return pages
+
+
 def chunk_document(
     pages,
     method=CHUNKING_METHOD,
@@ -328,9 +433,11 @@ def chunk_document(
     chunk_overlap=CHUNK_OVERLAP,
     breakpoint_threshold_type: BreakpointThresholdType = SEMANTIC_BREAKPOINT_TYPE,
 ):
+    total_pages = None
+    document_hash = None
     if isinstance(pages, (str, Path)):
         markdown_path = Path(pages)
-        text = markdown_path.read_text(encoding="utf-8")
+        pages, total_pages = _load_page_records(markdown_path)
         parts = markdown_path.parts
         try:
             extracts_index = max(i for i, part in enumerate(parts) if part.casefold() == "raw_extracts")
@@ -342,18 +449,18 @@ def chunk_document(
         policy_parts = hierarchy[2:-1] if len(hierarchy) > 3 else hierarchy[2:]
         policy_type = "/".join(policy_parts)
         document = markdown_path.stem.removesuffix("_paddleocr_vl_docling")
-        pages = [{
-            "text": text,
-            "page": 1,
-            "provider": provider,
-            "policy_type": policy_type,
-            "document": document,
-            "document_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-            "total_pages": 1,
-            "extracted_at": datetime.fromtimestamp(
-                markdown_path.stat().st_mtime, tz=timezone.utc
-            ).isoformat(),
-        }]
+        extracted_at = datetime.fromtimestamp(
+            markdown_path.stat().st_mtime, tz=timezone.utc
+        ).isoformat()
+        for page in pages:
+            page.update({
+                "provider": provider,
+                "policy_type": policy_type,
+                "document": document,
+                "extracted_at": extracted_at,
+            })
+
+    pages = _prepare_page_records(pages, total_pages=total_pages, document_hash=document_hash)
 
     splitter = build_splitter(
         method=method,
