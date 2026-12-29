@@ -1,5 +1,7 @@
 """Query pipeline for the Insurance RAG application."""
 
+import time
+
 from rag.utils.embeddings import get_embedding
 from rag.query_pipeline.llm import generate_answer
 from rag.query_pipeline.prompt import build_prompt
@@ -39,15 +41,36 @@ def ask(db: VectorDB, question: str, top_k: int = TOP_K, max_distance: float = M
         chunks (list[dict]): All retrieved chunks, unfiltered.
         relevant_chunks (list[dict]): Chunks that passed the distance filter.
     """
+    total_started = time.perf_counter()
+    retrieval_started = time.perf_counter()
     chunks = retrieve(db, question, top_k=top_k)
+    retrieval_latency_ms = (time.perf_counter() - retrieval_started) * 1000
     relevant_chunks = filter_relevant(chunks, max_distance=max_distance)
 
     if not relevant_chunks:
-        return {"answer": None, "chunks": chunks, "relevant_chunks": []}
+        return {
+            "answer": None,
+            "chunks": chunks,
+            "relevant_chunks": [],
+            "retrieval_latency_ms": retrieval_latency_ms,
+            "generation_latency_ms": 0.0,
+            "total_latency_ms": (time.perf_counter() - total_started) * 1000,
+        }
 
+    prompt_started = time.perf_counter()
     prompt = build_prompt(question=question, chunks=relevant_chunks)
+    prompt_latency = time.perf_counter() - prompt_started
     if DEBUG_LLM_CONTEXT:
         _print_llm_context(relevant_chunks)
+    answer_started = time.perf_counter()
     answer = generate_answer(prompt)
+    generation_latency_ms = (prompt_latency + time.perf_counter() - answer_started) * 1000
 
-    return {"answer": answer, "chunks": chunks, "relevant_chunks": relevant_chunks}
+    return {
+        "answer": answer,
+        "chunks": chunks,
+        "relevant_chunks": relevant_chunks,
+        "retrieval_latency_ms": retrieval_latency_ms,
+        "generation_latency_ms": generation_latency_ms,
+        "total_latency_ms": (time.perf_counter() - total_started) * 1000,
+    }

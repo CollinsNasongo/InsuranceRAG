@@ -335,10 +335,12 @@ def chunk_document(
         try:
             extracts_index = max(i for i, part in enumerate(parts) if part.casefold() == "raw_extracts")
             hierarchy = parts[extracts_index + 1:-2]
-            category, provider = hierarchy[:2]
-            policy_type = "/".join(hierarchy[2:-1]) if len(hierarchy) > 3 else hierarchy[2]
         except (ValueError, IndexError):
-            category, provider, policy_type = "", "", ""
+            hierarchy = []
+        category = hierarchy[0] if len(hierarchy) > 0 else ""
+        provider = hierarchy[1] if len(hierarchy) > 1 else ""
+        policy_parts = hierarchy[2:-1] if len(hierarchy) > 3 else hierarchy[2:]
+        policy_type = "/".join(policy_parts)
         document = markdown_path.stem.removesuffix("_paddleocr_vl_docling")
         pages = [{
             "text": text,
