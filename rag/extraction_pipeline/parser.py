@@ -74,10 +74,12 @@ def extract_and_save(pdf_info, output_root=None):
     markdown_dir.mkdir(parents=True, exist_ok=True)
     json_path = json_dir / f"{pdf_path.stem}.json"
     markdown_path = markdown_dir / f"{pdf_path.stem}.md"
+    page_records_path = markdown_dir / f"{pdf_path.stem}_pages.json"
 
     ocr_vl = PaddleOCRVL(pipeline_version="v1.6", device="gpu:0", use_queues=False)
     raw_pages = []
     markdown_pages = []
+    page_records = []
     import tempfile
 
     with tempfile.TemporaryDirectory() as temporary_dir:
@@ -92,9 +94,27 @@ def extract_and_save(pdf_info, output_root=None):
                 filename=pdf_path.name,
                 page_no=page_number,
             )
-            markdown_pages.append(f"## Page {page_number}\n\n{document.export_to_markdown()}")
+            page_text = document.export_to_markdown()
+            markdown_pages.append(f"## Page {page_number}\n\n{page_text}")
+            page_records.append({"page": page_number, "text": page_text})
 
     json_path.write_text(json.dumps(raw_pages, ensure_ascii=False, indent=2), encoding="utf-8")
     markdown_path.write_text("\n\n".join(markdown_pages), encoding="utf-8")
-    logger.info("Saved extracted JSON and Markdown: %s, %s", json_path, markdown_path)
-    return {"json_path": str(json_path), "markdown_path": str(markdown_path), "pages": raw_pages}
+    page_records_path.write_text(
+        json.dumps({
+            "document": pdf_path.stem,
+            "total_pages": len(page_records),
+            "pages": page_records,
+        }, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    logger.info(
+        "Saved extracted JSON, Markdown, and page records: %s, %s, %s",
+        json_path, markdown_path, page_records_path,
+    )
+    return {
+        "json_path": str(json_path),
+        "markdown_path": str(markdown_path),
+        "page_records_path": str(page_records_path),
+        "pages": raw_pages,
+    }
