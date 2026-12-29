@@ -10,6 +10,7 @@ from pathlib import Path
 
 import rag.query_pipeline.query as query_pipeline
 from rag.ingestion_pipeline.vectordb import VectorDB
+from rag.query_pipeline.product_resolver import resolve_products
 
 
 project_root = Path(__file__).resolve().parent
@@ -34,6 +35,10 @@ else:
     print(f"Expected-answer file not found: {expected_path}. Relevance metrics will be blank.")
 
 extra_columns = [
+    "resolved_product",
+    "product_resolution_status",
+    "retrieval_status",
+    "query_status",
     "response",
     "retrieved_documents",
     "retrieved_pages",
@@ -66,11 +71,34 @@ with output_path.open("w", encoding="utf-8", newline="") as destination:
     writer.writeheader()
     for index, row in enumerate(rows, start=1):
         print(f"Query {index}/{len(rows)}: {row['test_id']} - {row['product']}", flush=True)
+        product_selection = row["product"].strip()
+        if product_selection.casefold() == "cross-document":
+            product_selection = None
+        resolution = resolve_products(row["question"], explicit_selection=product_selection)
+        row["resolved_product"] = resolution.resolved_product
+        row["product_resolution_status"] = resolution.status
         try:
-            result = query_pipeline.ask(db, row["question"])
+            result = query_pipeline.ask(
+                db,
+                row["question"],
+                product_selection=product_selection,
+            )
             chunks = result["chunks"]
             relevant_chunks = result["relevant_chunks"]
             row["response"] = result["answer"] or "No relevant information found."
+            row["resolved_product"] = result["resolved_product"]
+            row["product_resolution_status"] = result["product_resolution_status"]
+            row["retrieval_status"] = result["retrieval_status"]
+            if result["product_resolution_status"] in {"ambiguous", "unresolved"}:
+                row["query_status"] = "product_resolution_failed"
+            elif result["retrieval_status"] == "no_chunks":
+                row["query_status"] = "retrieval_no_matches"
+            elif result["retrieval_status"] == "no_relevant_chunks":
+                row["query_status"] = "retrieval_no_relevant_chunks"
+            elif result["generation_status"] == "completed":
+                row["query_status"] = "answered"
+            else:
+                row["query_status"] = result["retrieval_status"]
             row["retrieved_documents"] = json.dumps([chunk.get("document") for chunk in chunks], ensure_ascii=False)
             row["retrieved_pages"] = json.dumps([chunk.get("page") for chunk in chunks], ensure_ascii=False)
             row["retrieved_chunk_ids"] = json.dumps([chunk.get("id") for chunk in chunks], ensure_ascii=False)
@@ -152,7 +180,11 @@ with output_path.open("w", encoding="utf-8", newline="") as destination:
                     row[metric] = ""
         except Exception as exc:
             row["response"] = f"ERROR: {exc}"
+            row["retrieval_status"] = "error"
+            row["query_status"] = "query_error"
             for column in extra_columns[1:]:
+                if column in {"resolved_product", "product_resolution_status", "retrieval_status", "query_status"}:
+                    continue
                 row[column] = ""
 
         writer.writerow(row)
