@@ -83,11 +83,20 @@ class PageNumberPreservationTests(unittest.TestCase):
         pages = [{"page": 1, "text": "Page one."}, {"page": 2, "text": "Page two."}]
         chunks = chunk_document(pages, method="recursive", chunk_size=100, chunk_overlap=0)
 
-        with patch.object(vectordb_module, "CHROMA_DIR", str(self.tmp_path / "chroma")):
+        with (
+            patch.object(vectordb_module, "CHROMA_DIR", str(self.tmp_path / "chroma")),
+            patch.object(
+                vectordb_module.chromadb,
+                "PersistentClient",
+                side_effect=lambda **kwargs: vectordb_module.chromadb.EphemeralClient(
+                    settings=kwargs.get("settings")
+                ),
+            ),
+        ):
             db = VectorDB()
             db.add_chunks(chunks, [[0.1, 0.2] for _ in chunks])
             retrieved = db.search_by_document(chunks[0]["document"], limit=10)
-            db.client._system.stop()
+            db.client.clear_system_cache()
 
         self.assertEqual({item["page"] for item in retrieved}, {1, 2})
         self.assertTrue(all(item["total_pages"] == 2 for item in retrieved))
