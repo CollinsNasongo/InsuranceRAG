@@ -96,10 +96,22 @@ class PageNumberPreservationTests(unittest.TestCase):
             db = VectorDB()
             db.add_chunks(chunks, [[0.1, 0.2] for _ in chunks])
             retrieved = db.search_by_document(chunks[0]["document"], limit=10)
+            filtered = db.search(
+                embedding=[0.1, 0.2],
+                top_k=10,
+                where={"document": {"$in": [chunks[0]["document"]]}},
+            )
+            page_chunks = db.get_page_chunks(
+                document=chunks[0]["document"],
+                page=chunks[0]["page"],
+                section=chunks[0]["section"],
+            )
             db.client.clear_system_cache()
 
         self.assertEqual({item["page"] for item in retrieved}, {1, 2})
+        self.assertEqual({item["page"] for item in filtered}, {1, 2})
         self.assertTrue(all(item["total_pages"] == 2 for item in retrieved))
+        self.assertEqual({item["page"] for item in page_chunks}, {1, 2})
 
     def test_markdown_without_page_handoff_fails_clearly(self):
         markdown_path = self.tmp_path / "brochure_paddleocr_vl_docling.md"

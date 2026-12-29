@@ -1,6 +1,6 @@
-"""
-Prompt construction module for the insurance policy RAG assistant.
-"""
+"""Prompt construction module for the insurance policy RAG assistant."""
+
+from rag.query_pipeline.product_resolver import PRODUCTS
 
 
 NO_CHUNKS_RESPONSE = "I couldn't find that information in the supplied policy documents."
@@ -23,12 +23,18 @@ def _format_chunk(index: int, chunk: dict) -> str:
     section = chunk.get("section") or "Unspecified section"
     chunk_type = chunk.get("chunk_type", "text")
     content_label = "Table (markdown)" if chunk_type == "table" else "Text"
+    document = chunk["document"]
+    product_label = next(
+        (product.canonical for product in PRODUCTS if product.document == document),
+        document,
+    )
 
     return (
         f"[Document {index}]\n"
         f"Provider: {chunk['provider']}\n"
+        f"Product: {product_label}\n"
         f"Policy: {chunk['policy_type']}\n"
-        f"Source file: {chunk['document']} (page {chunk['page']})\n"
+        f"Source file: {document} (page {chunk['page']})\n"
         f"Section: {section}\n"
         f"Content type: {content_label}\n"
         f"{chunk['text']}\n"

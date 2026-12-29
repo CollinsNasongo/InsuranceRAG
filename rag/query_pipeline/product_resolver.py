@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from chromadb.api.types import Where
+
 
 @dataclass(frozen=True)
 class Product:
@@ -184,7 +186,7 @@ def resolve_products(
     return _resolve_text(question)
 
 
-def product_where(resolution: ProductResolution) -> dict | None:
+def product_where(resolution: ProductResolution) -> Where | None:
     """Build a Chroma filter using the discriminating stored product metadata."""
     if not resolution.products:
         return None

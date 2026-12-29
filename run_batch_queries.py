@@ -11,6 +11,7 @@ from pathlib import Path
 import rag.query_pipeline.query as query_pipeline
 from rag.ingestion_pipeline.vectordb import VectorDB
 from rag.query_pipeline.product_resolver import resolve_products
+from rag.query_pipeline.retrieval_metrics import calculate_retrieval_metrics
 
 
 project_root = Path(__file__).resolve().parent
@@ -30,21 +31,37 @@ expected_by_id = {}
 if expected_path.exists():
     with expected_path.open("r", encoding="utf-8-sig", newline="") as source:
         expected_reader = csv.DictReader(source)
-        expected_by_id = {row.get("test_id", "").strip(): row for row in expected_reader}
+        if "test_id" not in (expected_reader.fieldnames or []):
+            raise ValueError(f"Ground-truth CSV must contain a test_id column: {expected_path}")
+        expected_by_id = {
+            row.get("test_id", "").strip().casefold(): row
+            for row in expected_reader
+            if row.get("test_id", "").strip()
+        }
 else:
-    print(f"Expected-answer file not found: {expected_path}. Relevance metrics will be blank.")
+    print(
+        "EVALUATION INCOMPLETE: expected-answer ground truth is missing at "
+        f"{expected_path}. Retrieval metrics will be blank; add the CSV and rerun."
+    )
 
 extra_columns = [
     "resolved_product",
     "product_resolution_status",
     "retrieval_status",
     "query_status",
+    "ground_truth_status",
+    "evaluation_status",
+    "answer_review_status",
     "response",
     "retrieved_documents",
     "retrieved_pages",
     "retrieved_chunk_ids",
     "retrieved_distances",
     "retrieval_count",
+    "context_documents",
+    "context_pages",
+    "context_chunk_ids",
+    "context_count",
     "relevant_documents",
     "relevant_pages",
     "relevant_chunk_ids",
@@ -66,7 +83,14 @@ db = VectorDB()
 if db.count() == 0:
     raise RuntimeError("The vector database is empty. Run run_ingestion.py before batch queries.")
 
-with output_path.open("w", encoding="utf-8", newline="") as destination:
+try:
+    destination_file = output_path.open("w", encoding="utf-8", newline="")
+except PermissionError:
+    output_path = output_path.with_name(f"{output_path.stem}_latest{output_path.suffix}")
+    destination_file = output_path.open("w", encoding="utf-8", newline="")
+    print(f"Primary output is locked; saving to {output_path}")
+
+with destination_file as destination:
     writer = csv.DictWriter(destination, fieldnames=fieldnames)
     writer.writeheader()
     for index, row in enumerate(rows, start=1):
@@ -77,6 +101,16 @@ with output_path.open("w", encoding="utf-8", newline="") as destination:
         resolution = resolve_products(row["question"], explicit_selection=product_selection)
         row["resolved_product"] = resolution.resolved_product
         row["product_resolution_status"] = resolution.status
+        row["ground_truth_status"] = calculate_retrieval_metrics(
+            [],
+            expected_by_id.get(row["test_id"].strip().casefold()),
+            ground_truth_file_available=expected_path.is_file(),
+        )["ground_truth_status"]
+        row["evaluation_status"] = (
+            "complete"
+            if row["ground_truth_status"] in {"page_level", "document_level"}
+            else f"incomplete_{row['ground_truth_status']}"
+        )
         try:
             result = query_pipeline.ask(
                 db,
@@ -85,6 +119,7 @@ with output_path.open("w", encoding="utf-8", newline="") as destination:
             )
             chunks = result["chunks"]
             relevant_chunks = result["relevant_chunks"]
+            context_chunks = result.get("context_chunks", relevant_chunks)
             row["response"] = result["answer"] or "No relevant information found."
             row["resolved_product"] = result["resolved_product"]
             row["product_resolution_status"] = result["product_resolution_status"]
@@ -104,6 +139,10 @@ with output_path.open("w", encoding="utf-8", newline="") as destination:
             row["retrieved_chunk_ids"] = json.dumps([chunk.get("id") for chunk in chunks], ensure_ascii=False)
             row["retrieved_distances"] = json.dumps([chunk.get("distance") for chunk in chunks], ensure_ascii=False)
             row["retrieval_count"] = len(chunks)
+            row["context_documents"] = json.dumps([chunk.get("document") for chunk in context_chunks], ensure_ascii=False)
+            row["context_pages"] = json.dumps([chunk.get("page") for chunk in context_chunks], ensure_ascii=False)
+            row["context_chunk_ids"] = json.dumps([chunk.get("id") for chunk in context_chunks], ensure_ascii=False)
+            row["context_count"] = len(context_chunks)
             row["relevant_documents"] = json.dumps([chunk.get("document") for chunk in relevant_chunks], ensure_ascii=False)
             row["relevant_pages"] = json.dumps([chunk.get("page") for chunk in relevant_chunks], ensure_ascii=False)
             row["relevant_chunk_ids"] = json.dumps([chunk.get("id") for chunk in relevant_chunks], ensure_ascii=False)
@@ -113,77 +152,20 @@ with output_path.open("w", encoding="utf-8", newline="") as destination:
             row["generation_latency_ms"] = result["generation_latency_ms"]
             row["total_latency_ms"] = result["total_latency_ms"]
 
-            expected = expected_by_id.get(row["test_id"], {})
-            document_column = next((name for name in ("expected_document", "expected_source_document", "source_document") if expected.get(name)), None)
-            page_column = next((name for name in ("expected_page", "expected_source_page", "source_page") if expected.get(name)), None)
-            raw_documents = expected.get(document_column, "") if document_column else ""
-            raw_pages = expected.get(page_column, "") if page_column else ""
-
-            expected_documents = []
-            expected_pages = []
-            for raw_value, destination_values in ((raw_documents, expected_documents), (raw_pages, expected_pages)):
-                value = (raw_value or "").strip()
-                if not value:
-                    continue
-                try:
-                    parsed = json.loads(value)
-                    if isinstance(parsed, list):
-                        destination_values.extend(parsed)
-                        continue
-                except json.JSONDecodeError:
-                    pass
-                destination_values.extend(part.strip() for part in value.replace("|", ";").split(";") if part.strip())
-            expected_pairs = set()
-            if expected_documents and expected_pages:
-                if len(expected_documents) == len(expected_pages):
-                    expected_pairs = {(doc, page) for doc, page in zip(expected_documents, expected_pages)}
-                elif len(expected_documents) == 1:
-                    expected_pairs = {(expected_documents[0], page) for page in expected_pages}
-                elif len(expected_pages) == 1:
-                    expected_pairs = {(doc, expected_pages[0]) for doc in expected_documents}
-
-            if expected_pairs:
-                expected_normalized = {
-                    (
-                        Path(str(document).replace("\\", "/")).stem.casefold(),
-                        str(page).strip().casefold().removeprefix("page ").strip(),
-                    )
-                    for document, page in expected_pairs
-                }
-                top_five = chunks[:5]
-                matching_ranks = [
-                    rank for rank, chunk in enumerate(top_five, start=1)
-                    if (
-                        Path(str(chunk.get("document", "")).replace("\\", "/")).stem.casefold(),
-                        str(chunk.get("page", "")).strip().casefold().removeprefix("page ").strip(),
-                    )
-                    in expected_normalized
-                ]
-                matched_references = {
-                    (
-                        Path(str(chunk.get("document", "")).replace("\\", "/")).stem.casefold(),
-                        str(chunk.get("page", "")).strip().casefold().removeprefix("page ").strip(),
-                    )
-                    for chunk in top_five
-                    if (
-                        Path(str(chunk.get("document", "")).replace("\\", "/")).stem.casefold(),
-                        str(chunk.get("page", "")).strip().casefold().removeprefix("page ").strip(),
-                    )
-                    in expected_normalized
-                }
-                row["hit_at_5"] = int(bool(matching_ranks))
-                row["precision_at_5"] = len(matching_ranks) / 5
-                row["recall_at_5"] = len(matched_references) / len(expected_normalized)
-                row["mrr"] = 1 / matching_ranks[0] if matching_ranks else 0
-            else:
-                for metric in ("hit_at_5", "precision_at_5", "recall_at_5", "mrr"):
-                    row[metric] = ""
+            row.update(calculate_retrieval_metrics(
+                chunks,
+                expected_by_id.get(row["test_id"].strip().casefold()),
+                ground_truth_file_available=expected_path.is_file(),
+            ))
         except Exception as exc:
             row["response"] = f"ERROR: {exc}"
             row["retrieval_status"] = "error"
             row["query_status"] = "query_error"
             for column in extra_columns[1:]:
-                if column in {"resolved_product", "product_resolution_status", "retrieval_status", "query_status"}:
+                if column in {
+                    "resolved_product", "product_resolution_status", "retrieval_status",
+                    "query_status", "ground_truth_status",
+                }:
                     continue
                 row[column] = ""
 
